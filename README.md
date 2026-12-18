@@ -67,7 +67,9 @@
 
 ## 复现步骤（给 fork 的人）
 
-前提：raphael 已解 Bootloader（fastboot 可用）；能按上游说明拿到一份可启动的 `kernel.bin` 与 shim 模板。
+> **⚠️ 系统文件请自行准备。** 本仓库只放补丁、驱动源码和工具脚本，**不包含任何 iOS 系统文件**（sysroot、System 分区镜像、dyld_shared_cache、设备固件等），也没有打包好的系统镜像。想真正跑起来，需要你用自有设备/自有途径准备与你的设备和签名匹配的系统文件（获取方式参考上游 IOS-26-Hot 的说明）。
+
+前提：raphael 已解 Bootloader（fastboot 可用）；能按上游说明拿到一份可启动的 `kernel.bin` 与 shim 模板；并已按上面说的自行准备好 iOS 系统文件。
 
 1. **Fork 上游** [`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)，切到分支 `ci/intel`。上游的 `xnu/patches-26/` 里有 `0003`…`0287` 一串 tag 补丁，`build.sh` 会按文件名顺序把 `*.patch` 全部打上。
 2. **放入本仓补丁**，名字放在 `0287` 之后（如 `0325-raphael.patch`）：
