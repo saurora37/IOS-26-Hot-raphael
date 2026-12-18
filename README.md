@@ -4,9 +4,16 @@
 **把 Apple iOS 26（Darwin 25.5 / "Sweet" xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+）上搬的移植工作仓。**
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/intel`，目标机 RMX1931 / 一加 7T "flame"）。
-本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸**
+本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸 → 桌面/控制中心 → Wi-Fi 关联 + 电量计/调度/稳定性**
 
-> 一句话：**能开机进到 iOS 26 锁屏，1080×2340 出图（CPU 合成约 50 fps），Goodix 触摸可点且坐标不偏。** 其余硬件大半还没驱动，见下方状态表。
+> 一句话：**能开机进到 iOS 26 锁屏/桌面，1080×2340 出图（CPU 合成），Goodix 触摸可点且坐标不偏，Wi-Fi 可关联并拿到 DHCP，PM8150B 真实电量计已读数。** 蓝牙、摄像头等仍未驱动，见下方状态表。
+
+### 最新状态（2026-12-19，`shim-111` / `log111`）
+
+- 去绿屏：`0329` 去掉启动绿屏探针日志/路径，log111 无 `SWEET TOP/TOPA`。
+- 电源/调度/显存：`0330` 接入 **PM8150B fuel gauge**（SPMI SID2 只读：SOC/电压/电流/充电状态，影子寄存器重试）、屏幕常亮 idle 降频至 `1036/1286/1497 MHz`、GPU pool 扩到 **1008 MB + best-fit**。
+- 实机结果（`log111`，20 分钟）：`PM8150B FG / estimated SOC, 100% 4411mV external=1 charging=1`，无 fallback / FG 读取失败；`CRASH backboardd/SpringBoard/iconservicesagen/PosterBoard` 全 0；GPU pool 峰值 204 MB。
+- 已知未通：蓝牙（`bluetoothd` 约每 10 s 拉起退出，无 HCI/UART/WCN3990 BT 驱动）、摄像头（无 CSIPHY/CCI/ISP 驱动，log 无相机进程）、音频/振动/指纹/传感器；GPU present 仍走 CPU（0326 的 GPU blit 路径会花屏，已切回 `sweetfb_nogpu=1`）。
 
 ---
 
@@ -14,7 +21,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `patches/raphael-0325.patch.b64.part1` `.part2` | 全部内核改动的总补丁（`0324` 显示偏移修复 + `0325` 触摸），gzip + base64 后切成两片纯文本，拼起来解码得 137,152 B，md5 `7a811b25406427f66c569ea9e939cd05` |
+| `patches/raphael-0325.patch.b64.part1` `.part2` | 早期总补丁（`0324` 显示偏移修复 + `0325` 触摸），gzip + base64 后切成两片纯文本，拼起来解码得 137,152 B，md5 `7a811b25406427f66c569ea9e939cd05`。最新补丁已直接放在上游 `ci/intel` 的 `xnu/patches-26/`（`0326`..`0330`），见 `docs/BRINGUP.md` 与上方最新状态 |
 | `src/raphael_touch.c` | 补丁里新增的 Goodix 触摸驱动，单独抽出来方便阅读（与补丁内 `bsd/dev/raphael_touch.c` 完全一致） |
 | `tools/pack_sweetxnu.py` | 把裸 XNU Mach-O（`kernel.bin`）塞进 Android boot v1 形态的 shim 镜像里的 `SWEETXNU` ramdisk |
 | `tools/make_shim.py` | 往 shim 镜像的命令行里追加 boot-args（raphael 必须加 ` sweetpanelh=2340`） |
@@ -23,43 +30,46 @@
 
 ---
 
-## 硬件驱动状态（截至 2026-12-18，基于 `log87`）
+## 硬件驱动状态（截至 2026-12-19，基于 `log111` + `log94` + `log87`）
 
 ### ✅ 已驱动
 
 | 子系统 | 硬件 | 状态 / 日志证据 |
 |---|---|---|
 | CPU | Kryo 485：4×A55 + 3×A76 + 1×A76 prime，共 8 核 | `HOT CPU: cpu=0..7 ... came alive; SGI1 OK` |
-| CPU 调频 | RPMh 电压/频率表决（CPR） | `pwrcl (A55 x4) index 15 -> 17 (1785 MHz)`，`perfcl 2419 MHz`，`perfpcl 2841 MHz` |
+| CPU 调频 | RPMh 电压/频率表决（CPR） | active 1786/2420/2842 MHz、sleep 576/711/826 MHz；`0330` 起屏幕常亮 idle 降为 `1036/1286/1497 MHz` |
 | 中断 | GICv3（`gic_timer_irq=19`） | SGI 正常，系统时钟中断正常 |
-| 存储 | UFS 2.1，LUN 0 `darwin` 卷 | `65535 MiB, read-write, DMA at 0x104e00000` |
+| 存储 | UFS 2.1，LUN 0 `darwin` 卷 | `65535 MiB, read-write, DMA at 0x104e00000`；`0328` 起可从分区读 SWBLOB 铺系统 App |
 | RPMh | RSC `0x18220000` + TCS + cmd-db | `DRV=2 ... TCS=8 ncpt=16`，cmd-db `pa=0x85f20000` |
-| SPMI / PMIC | PM8150 系列 | `SWEET RTC: PM8150 RTC ... (ctrl 80)`；`SWEET KEYS: pon-apid=249 gpio6-apid=262` |
+| SPMI / PMIC | PM8150 系列 | `SWEET RTC: PM8150 RTC ... (ctrl 80)`；`SWEET KEYS: pon-apid=249 gpio6-apid=262`；`SWEET BATTERY: SPMI arb=0x50000000 APIDs=512, observer reads only` |
 | RTC | PM8150 RTC | 读回 `1801798553`（配合 `sweetrtcoff` 校时） |
 | 电源键 | PM8150 PON | 已注册 |
-| **显示** | Samsung AMOLED 1080×2340，DSI0 → mdss → sweetfb | `SWEET FB: AppleCLCD 1080x2340 stride 4320 ... presented as 1080x2340 (direct=1)`；`scaled 1125x2340 -> 1080x2340 at 0,0`；约 50 fps（含缩放的 CPU 拷贝） |
+| **电池 / 电量计** | PM8150B fuel gauge（SPMI SID 2，`0x40/0x41` peripheral） | `0330`：`SWEET BATTERY: PM8150B FG / estimated SOC, 100% 4411mV external=1 charging=1`（log111）；SOC 255→100、0→0、其余线性映射；VBATT/IBATT/SOC 均读 CP/shadow 并最多重试 8 次；无 fallback |
+| **Wi-Fi** | WCN3990（PCIe + MPSS/WLAN.HL.3.0 固件 + `wland`） | `radio: *** joined '***' ***`（WPA2-PSK 四步握手）→ `bridge: link up` → `SWEET NET: configd en0 add address 10.0.0.192`（DHCP）；wifid `gets SSID/STATE/BSSID/RSSI/CURRENT_NETWORK` 全应答（log93/94） |
+| **显示** | Samsung AMOLED 1080×2340，DSI0 → mdss → sweetfb | `SWEET FB: AppleCLCD 1080x2340 stride 4320 ... presented as 1080x2340 (direct=1)`；`scaled 1125x2340 -> 1080x2340 at 0,0`；CPU present 静态界面 2–6 fps（早期简单界面 ~50 fps） |
 | **触摸** | Goodix GT9886 / GT9889（GTX8），I²C 地址 `0x5d`，bit-bang 在 TLMM GPIO57/58 | `RAPHAEL TOUCH: Goodix GT9888/GT9886 detected at 0x5d`；`first event read OK`；`SWEET HID: touch ... down/up`、`SweetHIDTouch open by IOHIDEventServiceUserClient -> 1` |
+| 系统 App / 桌面 | 离线 App Cryptex（`0327/0328`） | SWBLOB 写入 50 个系统 App（5951 文件 / 1.12 GB，0 err）；桌面图标/控制中心已出现（需自备 iOS 系统文件） |
 | 控制台日志 | 分区末尾 4100 KiB 环形日志 | `SWEET LOG: console log to the last 4100 KiB of the partition (block 0x75a63fa)` |
 
 ### 🟡 部分 / 半残
 
 | 子系统 | 硬件 | 现状 |
 |---|---|---|
-| GPU | Adreno 640 | 只到 **bring-up**：GMU 7 个固件块加载、HFI perf vote 675 MHz、ZAP 认证+复位 rc=0、ring `me_init` 都过（285 ms）。但 present 仍走 CPU（`sweetfb_nogpu=1`），没接 Metal / 合成 |
-| USB | DWC3 device 口 | 能看到规范请求（`SWEET USB: setup 80 06 0100 0000 len 64` 等），之后 `SWEET USB: busERR addr 0; SMMU cb fsr 400`，枚举不稳（107 条错误） |
-| 帧率 | 合成路径 | 不走缩放时 60 fps / copy 4.9 ms；raphael 要 1125→1080 缩放，掉到 ~50 fps / copy 12.3 ms。算「能用不卡死」 |
+| GPU | Adreno 640 | 已做 bring-up（GMU 固件、HFI vote、ZAP、ring `me_init`）和 **1008 MB GPU pool + best-fit**（`0330`，log111 peak 204 MB）；Metal v2 合成命令提交正常（`SWEET MTL: v2 backboardd/SpringBoard peak ...`）。但 **display present 仍走 CPU**（`sweetfb_nogpu=1`）：`0326` 的 Adreno 矩形 blit present 会花屏，已切回 CPU 路径 |
+| 充电管理 | PM8150B SMB5（只读） | `0330` 只读 `USBIN/status/status5/error` 上报 `external/charging/full`（log111 `external=1 charging=1`）；还没有充电电流/限压控制 |
+| USB | DWC3 device 口 | 能看到规范请求（`SWEET USB: setup 80 06 0100 0000 len 64` 等），之后 `SWEET USB: busERR addr 0; SMMU cb fsr 400`，枚举不稳 |
+| 帧率 | 合成路径 | CPU present 带 1125→1080 缩放，实机静态桌面 2–6 fps（avg copy ~12 ms）；早期空界面 ~50 fps；GPU present 能做到 60 fps 但当前花屏 |
 
 ### ❌ 未驱动 / 占位
 
 | 子系统 | 硬件 | 现状 |
 |---|---|---|
-| 电池 / 电量计 | raphael 的 fuel gauge（未写） | stub 假数据：`static fallback, 100% 4200mV external=1 charging=0`（`RMX BATTERY: no BQ27541/BQ28Z610 at 0x55` 是 RMX 的探针，raphael 没有） |
+| 蓝牙 | WCN3990 BT + HCI/UART | 无内核 BT 驱动；`exec bluetoothd` 约每 10 s 启动退出（log110 20 分钟 123 次） |
+| 摄像头 | raphael 相机（CSIPHY/CCI/ISP） | 无内核驱动、无用户态相机进程（log110/111 无 `cameracaptured`/`mscamerad`/`ptpcamerad`）；`raphael.dtb` 有 csiphy/cci/cam-sensor 节点 |
 | 振动马达 | raphael haptic | 走 RMX 老驱动且被 `rmxhaptic=0` 关掉：`RMX HAPTIC: disabled` |
 | 音频 | WCD9340 codec + ADSP | 无。只有 RMX 的 `/dev/hakios-audio` 占位节点 |
 | 音量键等按键 | — | 仅注册占位 `SWEET HID: buttons registered (test every 0 s)`，未接真实中断 |
-| Wi-Fi / 蓝牙 | WCN3990 + QMI | 无驱动、无日志 |
-| 指纹 / 摄像头 / 光感 / 传感器 | — | 无 |
-| 充电管理 | PM8150B 等 | 无 |
+| 指纹 / 光感 / 传感器 | — | 无 |
 | GPU 渲染直通 | MTL / Turnip 路径 | 未走通（见上 GPU 行） |
 
 ---
@@ -95,7 +105,11 @@
    debug=0xc serial=3 cpus=8 keepsyms=1 -enable_kprintf_spam -noprogress rd=ufsroot0 ufsroot=darwin ufsrw=1 rootrw=1 gic_timer_irq=19 cs_integrity_skip=1 fips_mode=0x44 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_noconsole=0 sweetfb_native=1 sweetfb_direct=1 sweetfb_hz=60 sweetiolog=- sweetgpu=1 hotmtl=2 sweetgpufreq=6 sweetusb=2 sweetusbframes=0 flamecpufreq=3 rmxtouchdelay=2 sweetrtcoff=1796640845 flamereboot=600 cont_splash=1 sweetfb_ignorepower=1 sweetfb_mdsspower=0 sweetfb_freeze=0 sweetfb_nogpu=1 sweetfb_paint=0000000000 sweetfb_pixlog=1 sweetfb_clock=0 sweetfb_kick=0 sweetfb_dsiwatch=1 sweetfb_revote=1 sweetfb_fwflip=0 sweetfb_dsikick=15 sweetfb_push=0 sweetfb_pinit=0 sweetfb_wake=1 sweetfb_arm=0 sweetfb_pfifoloop=0 sweetfb_pfifon=1 sweetfb_pfifobg=2000 sweetfb_pwr=1 rmxhaptic=0 sweetpanelh=2340
    ```
 
-参考产物（CDN 可能过期，仅作校验对照）：
+   > 以上是 log87 的早期命令行。**shim-111（2026-12-19）** 的 cmdline 另含：`sweet-blob=0x740000 sweet_apps_force=1 disable_exc_resource=1 sweetgpucap=0 sweetgpureserve=64 sweetbattery=1`，`flamereboot=1200`；GPU present 仍保持 `sweetfb_nogpu=1`。
+
+参考产物（CDN 可能过期，仅作校验对照；最新以 `kernel-82.bin` / `shim-111.img` 为准）：
+- `kernel-82.bin` 21,765,336 B md5 `A458957C5935E3534E12949EA7F3DF16`（0330，2026-12-19）
+- `shim-111.img` 61,607,936 B md5 `c74b1711348786704da47d27d9498ec4`（shim-110 + kernel-82 + `sweetbattery=1`）
 - `kernel-76.bin` 21,748,160 B md5 `52757b17cd6813abeed0ec8d46045315`
 - `shim-87.img` 22,474,752 B md5 `c6119657addbb784fee32232b6ef74e6`
 
@@ -120,16 +134,17 @@
 
 ## 已知问题（下一步可接力的）
 
-1. **`backboardd` 断言崩溃 → 自动重启/关机**（刷完屏、能摸之后，做手势或等一会触发）
+1. **`backboardd` 断言崩溃 → 自动重启/关机**（历史上刷完屏、能摸之后，做手势或等一会触发）
    ```
    Assertion failed: (found != slist->end ()), function push_surface, file ogl-context.cpp, line 1186
    SWEET SURF: backboardd create id 14/23/32 1125x2340 fmt 0x42475241 ... -> 0x0
    launchd: rebooting due to critical process crashes: backboardd
    ```
-   符号落在 QuartzCore `CA::OGL::Context::push_surface(CA::OGL::Surface*, bool, unsigned, unsigned)`。怀疑 surface 链表被撑爆，或和 `sweetfb_nogpu=1` 的 CPU 合成路径给出的 `-> 0x0` 返回有关。**未修**。
-2. GPU present 走 CPU（~50 fps），接 Adreno 直通是下一大关。
+   符号落在 QuartzCore `CA::OGL::Context::push_surface(CA::OGL::Surface*, bool, unsigned, unsigned)`。`0329/0330` 后用 `disable_exc_resource=1 sweetgpucap=0 sweetgpureserve=64` + 1008 MB GPU pool，log110/log111 各 20 分钟均 **0 次** backboardd/SpringBoard/iconservicesagent 崩溃；是否彻底解决仍需用户长时间交互验收。
+2. GPU present 走 CPU（静态桌面 2–6 fps），`0326` 的 Adreno blit present 会花屏，已退回 `sweetfb_nogpu=1`；接 Metal / Turnip 直通是下一大关。
 3. USB 枚举 SMMU 故障。
-4. 电量/振动/声音/Wi-Fi 全无（见状态表）。
+4. 蓝牙（`bluetoothd` 约每 10 s 起退，无 HCI/UART/WCN3990 BT 驱动）、摄像头（无 CSIPHY/CCI/ISP 驱动）、振动、声音、指纹/传感器仍无（见状态表）；Wi-Fi / 触摸 / 显示 / 电量计已通。
+5. 系统 App 需要自备 iOS 系统文件并依赖 `0328` 的 App SWBLOB 注入/布局（本仓不含任何 Apple 系统文件）。
 
 ---
 
