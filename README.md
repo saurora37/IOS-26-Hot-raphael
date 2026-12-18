@@ -15,7 +15,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `patches/raphael-0325.patch.b64` | 全部内核改动的总补丁（`0324` 显示偏移修复 + `0325` 触摸），gzip + base64 存储，解码后 137,152 B，md5 `7a811b25406427f66c569ea9e939cd05` |
+| `patches/raphael-0325.patch.b64.part1` `.part2` | 全部内核改动的总补丁（`0324` 显示偏移修复 + `0325` 触摸），gzip + base64 后切成两片纯文本，拼起来解码得 137,152 B，md5 `7a811b25406427f66c569ea9e939cd05` |
 | `src/raphael_touch.c` | 补丁里新增的 Goodix 触摸驱动，单独抽出来方便阅读（与补丁内 `bsd/dev/raphael_touch.c` 完全一致） |
 | `tools/pack_sweetxnu.py` | 把裸 XNU Mach-O（`kernel.bin`）塞进 Android boot v1 形态的 shim 镜像里的 `SWEETXNU` ramdisk |
 | `tools/make_shim.py` | 往 shim 镜像的命令行里追加 boot-args（raphael 必须加 ` sweetpanelh=2340`） |
@@ -72,7 +72,7 @@
 1. **Fork 上游** [`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)，切到分支 `ci/intel`。上游的 `xnu/patches-26/` 里有 `0003`…`0287` 一串 tag 补丁，`build.sh` 会按文件名顺序把 `*.patch` 全部打上。
 2. **放入本仓补丁**，名字放在 `0287` 之后（如 `0325-raphael.patch`）：
    ```sh
-   base64 -d patches/raphael-0325.patch.b64 | gunzip > xnu/patches-26/0325-raphael.patch
+   cat patches/raphael-0325.patch.b64.part* | base64 -d | gunzip > xnu/patches-26/0325-raphael.patch
    md5sum xnu/patches-26/0325-raphael.patch     # 应为 7a811b25406427f66c569ea9e939cd05
    ```
 3. **构建**（按上游 README 的 Build 说明，走 CI 或本地 `shim/build.sh`）得到 `kernel.bin` 与一个 shim 镜像模板（本项目用的是 `shim-71b.img`，22,458,368 B，md5 `4ce18b78ab6ddaa5f43061f352d83de0`）。
