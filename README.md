@@ -1,4 +1,3 @@
-![cover](https://aka.doubaocdn.com/s/ULhEBUHoas)
 
 # IOS-26-Hot · raphael
 
