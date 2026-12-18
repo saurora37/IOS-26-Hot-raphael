@@ -5,7 +5,7 @@
 **把 Apple iOS 26（Darwin 25.5 / "Sweet" xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+）上搬的移植工作仓。**
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/intel`，目标机 RMX1931 / 一加 7T "flame"）。
-本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸**，外加一份「到底驱动了哪些硬件」的现状盘点，方便别人直接 fork 上游 + 套上补丁复现或接着写。
+本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸**
 
 > 一句话：**能开机进到 iOS 26 锁屏，1080×2340 出图（CPU 合成约 50 fps），Goodix 触摸可点且坐标不偏。** 其余硬件大半还没驱动，见下方状态表。
 
