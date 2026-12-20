@@ -6,14 +6,16 @@
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/intel`，目标机 RMX1931 / 一加 7T "flame"）。
 本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸 → 桌面/控制中心 → Wi-Fi 关联 + 电量计/调度/稳定性**
 
-> 一句话：**能开机进到 iOS 26 锁屏/桌面，1080×2340 出图（CPU 合成），Goodix 触摸可点且坐标不偏，Wi-Fi 可关联并拿到 DHCP，PM8150B 真实电量计已读数。** 蓝牙、摄像头等仍未驱动，见下方状态表。
+> 一句话：**能开机进到 iOS 26 锁屏/桌面，1080×2340 出图，Goodix 触摸可点且坐标不偏，Wi-Fi 可关联并拿到 DHCP，PM8150B 真实电量计已读数，音频（HotAudio + VirtualAudio + ADSP + TFA9874）已出声。** 蓝牙用户态因镜像体积暂时移出、摄像头等仍未驱动，见下方状态表。
 
-### 最新状态（2026-12-19，`shim-111` / `log111`）
+### 最新状态（2026-12-21，音频全链路打通 · `log192`）
 
-- 去绿屏：`0329` 去掉启动绿屏探针日志/路径，log111 无 `SWEET TOP/TOPA`。
-- 电源/调度/显存：`0330` 接入 **PM8150B fuel gauge**（SPMI SID2 只读：SOC/电压/电流/充电状态，影子寄存器重试）、屏幕常亮 idle 降频至 `1036/1286/1497 MHz`、GPU pool 扩到 **1008 MB + best-fit**。
-- 实机结果（`log111`，20 分钟）：`PM8150B FG / estimated SOC, 100% 4411mV external=1 charging=1`，无 fallback / FG 读取失败；`CRASH backboardd/SpringBoard/iconservicesagen/PosterBoard` 全 0；GPU pool 峰值 204 MB。
-- 已知未通：蓝牙（`bluetoothd` 约每 10 s 拉起退出，无 HCI/UART/WCN3990 BT 驱动）、摄像头（无 CSIPHY/CCI/ISP 驱动，log 无相机进程）、音频/振动/指纹/传感器；GPU present 仍走 CPU（0326 的 GPU blit 路径会花屏，已切回 `sweetfb_nogpu=1`）。
+- **音频整条链在实机跑通**：`AudioQueue → CoreAudio VirtualAudio.plugin + HotAudio.driver → /tmp/hot-audio.shm + /dev/hakios-audio → adspd(Q6ASM/Q6AFE) → TFA9874`。
+  - `log192`：`50.047` VirtualAudio Info.plist 954 B / VirtualAudio 7,356,608 B 全部 `r=0`；`50.217 avsession cat=1 active=1`；`52.825` 默认输出 39、`VAD [vdef] AggDev 1` id=76；`52.860 AudioQueueNewOutput st=0`；`53.004 AudioQueueStart st=0`；`55.846 done frames=72000/72000`（1.5 s 立体声）；`53.191 tfa9874 amp enabled` / `57.605 amp disabled`；`63.954 RMX AUDIO: 8.56s written, 2.08s non-silent, peak 17%`（此前 `51.648` 为 `0.00s non-silent, peak 0%`）。
+- **根因与修复**：实机根 HFS `/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin` 目录记录被早期 tweaks 删成孤儿（文件在）→ 从 HFS 提取完整插件并在 overlay 恢复；探针把 AudioQueue `CurrentDevice` 强制设为 HAL 内部 UID `Speaker` 导致 `-66680` → 改回默认 `AQDefaultDevice`；探针 stat 改到实际存在的 `D421/VAD/graph_configurations.plist`；HAL `write_mix` 日志增加 `peak=`。
+- **镜像与体积**：VirtualAudio.plugin 7.36 MB，加上 bluetoothd 12.15 MB 会使 boot 镜像到 91.8 MB（bootloader 秒回 fastboot）；当前音频可用镜像 `shim-193-audio-prod-k248.img`（78.88 MB）带 `--drop-bluetoothd` 且 cmdline `flamereboot=0`（不自动复位）。**代价：该镜像暂不含 bluetoothd/bluetoothuserd。**
+- **源码**：`saurora37/IOS-26-Hot` 分支 `ci/0342-audio` commit `efb4db7d7892060ab594099996b364b97e4a4b4e`；细节见 `docs/AUDIO.md`。
+- 历史状态（2026-12-19，`shim-111`/`log111`）：去绿屏；PM8150B fuel gauge 读数正常；GPU pool 1008 MB + best-fit；`CRASH backboardd/SpringBoard/iconservicesagent/PosterBoard` 全 0；当时音频/蓝牙/摄像头尚未通。
 
 ---
 
@@ -26,11 +28,12 @@
 | `tools/pack_sweetxnu.py` | 把裸 XNU Mach-O（`kernel.bin`）塞进 Android boot v1 形态的 shim 镜像里的 `SWEETXNU` ramdisk |
 | `tools/make_shim.py` | 往 shim 镜像的命令行里追加 boot-args（raphael 必须加 ` sweetpanelh=2340`） |
 | `docs/BRINGUP.md` | 显示/触摸这条线的踩坑顺序、黑名单与调试手法 |
+| `docs/AUDIO.md` | 音频（HotAudio + VirtualAudio + ADSP + TFA9874）打通记录、log192 判据与镜像体积注意事项；源码见 `saurora37/IOS-26-Hot` 分支 `ci/0342-audio` 的 `phone/audio/` 与 `phone/adsp/` |
 | `LICENSE` | MIT（沿用上游） |
 
 ---
 
-## 硬件驱动状态（截至 2026-12-19，基于 `log111` + `log94` + `log87`）
+## 硬件驱动状态（截至 2026-12-21；音频基于 `log192`，其余沿用 `log111` + `log94` + `log87`）
 
 ### ✅ 已驱动
 
@@ -46,6 +49,7 @@
 | 电源键 | PM8150 PON | 已注册 |
 | **电池 / 电量计** | PM8150B fuel gauge（SPMI SID 2，`0x40/0x41` peripheral） | `0330`：`SWEET BATTERY: PM8150B FG / estimated SOC, 100% 4411mV external=1 charging=1`（log111）；SOC 255→100、0→0、其余线性映射；VBATT/IBATT/SOC 均读 CP/shadow 并最多重试 8 次；无 fallback |
 | **Wi-Fi** | WCN3990（PCIe + MPSS/WLAN.HL.3.0 固件 + `wland`） | `radio: *** joined '***' ***`（WPA2-PSK 四步握手）→ `bridge: link up` → `SWEET NET: configd en0 add address 10.0.0.192`（DHCP）；wifid `gets SSID/STATE/BSSID/RSSI/CURRENT_NETWORK` 全应答（log93/94） |
+| **音频** | HotAudio.driver + VirtualAudio.plugin + ADSP (adspd / Q6ASM / Q6AFE) + TFA9874 | `AudioQueueStart st=0`、`done frames=72000/72000`、`tfa9874 amp enabled`、`RMX AUDIO: 2.08s non-silent, peak 17%`（log192）；需从实机 HFS 恢复 `/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin`，镜像里需 `--drop-bluetoothd` 控体积 |
 | **显示** | Samsung AMOLED 1080×2340，DSI0 → mdss → sweetfb | `SWEET FB: AppleCLCD 1080x2340 stride 4320 ... presented as 1080x2340 (direct=1)`；`scaled 1125x2340 -> 1080x2340 at 0,0`；CPU present 静态界面 2–6 fps（早期简单界面 ~50 fps） |
 | **触摸** | Goodix GT9886 / GT9889（GTX8），I²C 地址 `0x5d`，bit-bang 在 TLMM GPIO57/58 | `RAPHAEL TOUCH: Goodix GT9888/GT9886 detected at 0x5d`；`first event read OK`；`SWEET HID: touch ... down/up`、`SweetHIDTouch open by IOHIDEventServiceUserClient -> 1` |
 | 系统 App / 桌面 | 离线 App Cryptex（`0327/0328`） | SWBLOB 写入 50 个系统 App（5951 文件 / 1.12 GB，0 err）；桌面图标/控制中心已出现（需自备 iOS 系统文件） |
@@ -67,7 +71,6 @@
 | 蓝牙 | WCN3990 BT + HCI/UART | 无内核 BT 驱动；`exec bluetoothd` 约每 10 s 启动退出（log110 20 分钟 123 次） |
 | 摄像头 | raphael 相机（CSIPHY/CCI/ISP） | 无内核驱动、无用户态相机进程（log110/111 无 `cameracaptured`/`mscamerad`/`ptpcamerad`）；`raphael.dtb` 有 csiphy/cci/cam-sensor 节点 |
 | 振动马达 | raphael haptic | 走 RMX 老驱动且被 `rmxhaptic=0` 关掉：`RMX HAPTIC: disabled` |
-| 音频 | WCD9340 codec + ADSP | 无。只有 RMX 的 `/dev/hakios-audio` 占位节点 |
 | 音量键等按键 | — | 仅注册占位 `SWEET HID: buttons registered (test every 0 s)`，未接真实中断 |
 | 指纹 / 光感 / 传感器 | — | 无 |
 | GPU 渲染直通 | MTL / Turnip 路径 | 未走通（见上 GPU 行） |
