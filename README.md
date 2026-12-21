@@ -1,14 +1,23 @@
-
 # IOS-26-Hot · raphael
 
-**把 Apple iOS 26（Darwin 25.5 / "Sweet" xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+）上搬的移植工作仓。**
+**把 Apple iOS 26（Darwin 25.5 / “Sweet” xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+）上搬的移植工作仓。**
 
-上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/intel`，目标机 RMX1931 / 一加 7T "flame"）。
-本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸 → 桌面/控制中心 → Wi-Fi 关联 + 电量计/调度/稳定性**
+上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/intel`，目标机 RMX1931 / 一加 7T “flame”）。
+本仓记录 raphael 这一条支线的全部改动：**点亮显示 → 修显示偏移 → Goodix 触摸 → 桌面/控制中心 → Wi-Fi 关联 + 电量计/调度/稳定性 → 音频全链路 → 后置 IMX586 常驻相机会话（0349 / kernel-261）**
 
-> 一句话：**能开机进到 iOS 26 锁屏/桌面，1080×2340 出图，Goodix 触摸可点且坐标不偏，Wi-Fi 可关联并拿到 DHCP，PM8150B 真实电量计已读数，音频（HotAudio + VirtualAudio + ADSP + TFA9874）已出声。** 蓝牙用户态因镜像体积暂时移出、摄像头等仍未驱动，见下方状态表。
+> 一句话：**能开机进到 iOS 26 锁屏/桌面，1080×2340 出图，Goodix 触摸可点且坐标不偏，Wi-Fi 可关联并拿到 DHCP，PM8150B 真实电量计已读数，音频（HotAudio + VirtualAudio + ADSP + TFA9874）已出声，后置 IMX586 常驻相机会话（0349）已在实机通过 `camera_test` 连续出 RAW10 帧。** 前摄/长焦/超广角、完整 iOS 相机 UI、蓝牙与 GPU 长期稳定仍在推进，见下方状态表。
 
-### 最新状态（2026-12-21，音频全链路打通 · `log192`）
+![IOS-26-HOT · RAPHAEL — IMX586 camera online](https://aka.doubaocdn.com/s/A20pmizAg4)
+
+### 最新状态（2026-12-21 10:55，后置 IMX586 常驻相机会话实机通过 · `log245` / kernel-261）
+
+- **0349 修通常驻后摄会话**：`cam_session=1` 下内核 worker 保持 IMX586 / 时钟 / PHY0 / CSID0 / RDI0 / IFE0 / SMMU 常驻，30 fps 连续 RAW10 流入 3 个预留槽（池 45,121,536 B，每槽 `round_page(5008×3000)+16K`），读线程直接拷贝完整槽。
+- **定位过程（实机）**：`shim-242` 证实 iOS 26 launchd 只认 `System/Library/xpc/launchd.plist` 缓存，单放 LaunchDaemons plist 不会自动跑 `camera_test`；`shim-243` 把 job 写进 launchd.plist 缓存后 `camera_test` 成功由 launchd 执行，但 0347 会话 `content drop=1..3 zero=0 written-rows=0`、`completed=11 delivered=0`；`shim-244` 冷读对照成功（`RAW DMA CANDIDATE changed=14996578 written-rows=3000`、`5 frames of 5 in 7.1 s`）证明 IMX586→CSID→IFE→SMMU→CPU 硬件链路正常，故障收敛到会话队列实现。
+- **0349 修复**：会话改为在 **WM_DONE** 时切换下一槽（复用冷读已验证顺序，不再在 SOF 改 `WM0_IMAGE_ADDR`）；槽数据地址加 `CAM_HEADER_BYTES` 偏移（`0x40001000/0x40E59000/0x41CB1000`，与冷读首地址一致）；重写 `sweet_camera_queue.h` 为 WM_DONE 驱动队列；结束时输出每槽 `slotdata[] raw0/zero/written-rows` 诊断。补丁 7,494 B md5 `f5ba485d9cad9d73136e388627b78296`（CDN https://aka.doubaocdn.com/s/pIIiyXwUB9），`0349a-fetch-camera.sh` 已推上游 `ci/0342-audio` commit `5b6c51f8`，CI run261 SUCCESS → release `xnu-261`，kernel md5 `2af4072eb243e736afdeadc69d10c6b1`。
+- **实机结果（`shim-245` / `log245`）**：`session=1 start=1 setup=159 ms`；`session read=1 seq=1 slot=1 total=666 ms`、`read=2/3` 28/38 ms；`end ok=1 stopped=1 cleanup=1 completed=77 delivered=6 elapsed=4231 ms`；三槽结束均 `written-rows=3000`（slot0 `raw0=f1010f70f0f100f`、slot1 `1010106010101010`、slot2 `1010100010101010`）；用户态 `camera_test` 输出 `5 frames of 5 (0 skipped) in 3.9 s`、`the picture (2000x1500 NV12) made in 340.3 ms`。`log245` 到 203 s **未再出现 GPU SMMU hang / fence fault**（242/244 在 41/44 s 即出现），白噪点带是否肉眼消失仍待用户看屏确认。
+- **镜像**：`shim-245-cam5-sess-autocam-k261-auto150.img` 84,082,688 B md5 `256450de1f0d09bd9cd21a9f1fdb4245`（`flamereboot=150` 自动回 fastboot 取证）；`shim-246-cam5-sess-autocam-k261-stay.img` md5 `4613ec298235219573d954abe3f18a03`（仅 `flamereboot=0`，留在系统供看屏）。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
+
+### 音频状态（2026-12-21，音频全链路打通 · `log192`）
 
 - **音频整条链在实机跑通**：`AudioQueue → CoreAudio VirtualAudio.plugin + HotAudio.driver → /tmp/hot-audio.shm + /dev/hakios-audio → adspd(Q6ASM/Q6AFE) → TFA9874`。
   - `log192`：`50.047` VirtualAudio Info.plist 954 B / VirtualAudio 7,356,608 B 全部 `r=0`；`50.217 avsession cat=1 active=1`；`52.825` 默认输出 39、`VAD [vdef] AggDev 1` id=76；`52.860 AudioQueueNewOutput st=0`；`53.004 AudioQueueStart st=0`；`55.846 done frames=72000/72000`（1.5 s 立体声）；`53.191 tfa9874 amp enabled` / `57.605 amp disabled`；`63.954 RMX AUDIO: 8.56s written, 2.08s non-silent, peak 17%`（此前 `51.648` 为 `0.00s non-silent, peak 0%`）。
@@ -29,11 +38,12 @@
 | `tools/make_shim.py` | 往 shim 镜像的命令行里追加 boot-args（raphael 必须加 ` sweetpanelh=2340`） |
 | `docs/BRINGUP.md` | 显示/触摸这条线的踩坑顺序、黑名单与调试手法 |
 | `docs/AUDIO.md` | 音频（HotAudio + VirtualAudio + ADSP + TFA9874）打通记录、log192 判据与镜像体积注意事项；源码见 `saurora37/IOS-26-Hot` 分支 `ci/0342-audio` 的 `phone/audio/` 与 `phone/adsp/` |
+| `docs/CAMERA.md` | 后置 IMX586 常驻相机会话打通记录（0349 / kernel-261 / log245）、launchd.plist 缓存坑、冷读对照与镜像校验 |
 | `LICENSE` | MIT（沿用上游） |
 
 ---
 
-## 硬件驱动状态（截至 2026-12-21；音频基于 `log192`，其余沿用 `log111` + `log94` + `log87`）
+## 硬件驱动状态（截至 2026-12-21；摄像头基于 `log245`，音频基于 `log192`，其余沿用 `log111` + `log94` + `log87`）
 
 ### ✅ 已驱动
 
@@ -59,7 +69,8 @@
 
 | 子系统 | 硬件 | 现状 |
 |---|---|---|
-| GPU | Adreno 640 | 已做 bring-up（GMU 固件、HFI vote、ZAP、ring `me_init`）和 **1008 MB GPU pool + best-fit**（`0330`，log111 peak 204 MB）；Metal v2 合成命令提交正常（`SWEET MTL: v2 backboardd/SpringBoard peak ...`）。但 **display present 仍走 CPU**（`sweetfb_nogpu=1`）：`0326` 的 Adreno 矩形 blit present 会花屏，已切回 CPU 路径 |
+| GPU | Adreno 640 | 已做 bring-up（GMU 固件、HFI vote、ZAP、ring `me_init`）和 **1008 MB GPU pool + best-fit**（`0330`）。当前测试镜像（`shim-242..246`）启用 `sweetfb_gpustage=1` GPU staging blit 路径；0348 在 `stage_copy_one()` memcpy 到 `fPixels` 后补目标 dcache clean；`log245` 到 203 s 未见 SMMU hang/fence fault（242/244 在 41/44 s 出现）。白噪点带是否彻底消失、SpringBoard/MessagesBlastDoor 长期稳定仍待确认 |
+| 后置摄像头 | Sony IMX586（CAMW，CSI0/IFE0/SMMU） | **0349 / kernel-261 常驻会话实机通过（`log245`）**：`session=1 start=1`，三槽 RAW10 常驻流，`camera_test` `5 frames of 5 (0 skipped) in 3.9 s`、`picture 2000x1500 NV12 340.3 ms`；三槽 `written-rows=3000`。仍是 RAW10→host 通路，iOS Camera UI / 前摄 / 长焦 / 超广角未接 |
 | 充电管理 | PM8150B SMB5（只读） | `0330` 只读 `USBIN/status/status5/error` 上报 `external/charging/full`（log111 `external=1 charging=1`）；还没有充电电流/限压控制 |
 | USB | DWC3 device 口 | 能看到规范请求（`SWEET USB: setup 80 06 0100 0000 len 64` 等），之后 `SWEET USB: busERR addr 0; SMMU cb fsr 400`，枚举不稳 |
 | 帧率 | 合成路径 | CPU present 带 1125→1080 缩放，实机静态桌面 2–6 fps（avg copy ~12 ms）；早期空界面 ~50 fps；GPU present 能做到 60 fps 但当前花屏 |
@@ -68,8 +79,8 @@
 
 | 子系统 | 硬件 | 现状 |
 |---|---|---|
-| 蓝牙 | WCN3990 BT + HCI/UART | 无内核 BT 驱动；`exec bluetoothd` 约每 10 s 启动退出（log110 20 分钟 123 次） |
-| 摄像头 | raphael 相机（CSIPHY/CCI/ISP） | 无内核驱动、无用户态相机进程（log110/111 无 `cameracaptured`/`mscamerad`/`ptpcamerad`）；`raphael.dtb` 有 csiphy/cci/cam-sensor 节点 |
+| 蓝牙 | WCN3990 BT + HCI/UART | 84 MB 测试镜像已带 `bluetoothd`，但 `log242` 仍观察 `bluetoothd` 约每 20 s 重新 exec、`btbridge` 在 18:02:19 后停止 TX/RX 计数；HCI/BT 固件链路仍未通 |
+| 其余摄像头 | 前摄 S5K3T2、长焦 OV8856、超广角 S5K3L6 | 未驱动；主摄 IMX586 常驻 RAW10 会话已通（见上 🟡），但未接入 iOS 相机应用/ISP 出图 |
 | 振动马达 | raphael haptic | 走 RMX 老驱动且被 `rmxhaptic=0` 关掉：`RMX HAPTIC: disabled` |
 | 音量键等按键 | — | 仅注册占位 `SWEET HID: buttons registered (test every 0 s)`，未接真实中断 |
 | 指纹 / 光感 / 传感器 | — | 无 |
@@ -146,7 +157,7 @@
    符号落在 QuartzCore `CA::OGL::Context::push_surface(CA::OGL::Surface*, bool, unsigned, unsigned)`。`0329/0330` 后用 `disable_exc_resource=1 sweetgpucap=0 sweetgpureserve=64` + 1008 MB GPU pool，log110/log111 各 20 分钟均 **0 次** backboardd/SpringBoard/iconservicesagent 崩溃；是否彻底解决仍需用户长时间交互验收。
 2. GPU present 走 CPU（静态桌面 2–6 fps），`0326` 的 Adreno blit present 会花屏，已退回 `sweetfb_nogpu=1`；接 Metal / Turnip 直通是下一大关。
 3. USB 枚举 SMMU 故障。
-4. 蓝牙（`bluetoothd` 约每 10 s 起退，无 HCI/UART/WCN3990 BT 驱动）、摄像头（无 CSIPHY/CCI/ISP 驱动）、振动、声音、指纹/传感器仍无（见状态表）；Wi-Fi / 触摸 / 显示 / 电量计已通。
+4. 蓝牙（`bluetoothd` 周期重启、`btbridge` 停流）、摄像头前端 UI/前摄/对焦、振动、指纹/传感器仍无；后置 IMX586 RAW10 常驻会话与音频已通（见状态表）；Wi-Fi / 触摸 / 显示 / 电量计已通。
 5. 系统 App 需要自备 iOS 系统文件并依赖 `0328` 的 App SWBLOB 注入/布局（本仓不含任何 Apple 系统文件）。
 
 ---
