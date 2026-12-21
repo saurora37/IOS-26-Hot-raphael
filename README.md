@@ -6,7 +6,7 @@
 
 本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配**。
 
-![IOS-26-HOT · RAPHAEL — AUDIO ONLINE](https://aka.doubaocdn.com/s/oTU7HUKOaU)
+
 
 ## 最新状态（2026-12-21）
 
