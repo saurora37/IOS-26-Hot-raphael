@@ -1,0 +1,11 @@
+--- a/phone/audio/audio_plugin.c
++++ b/phone/audio/audio_plugin.c
+@@ -220,7 +220,7 @@
+ #define MIC_SOURCE_3        'mc03'
+ #define MIC_SOURCE_4        'mc04'
+ #define MANUFACTURER        CFSTR("hot")
+-#define TIMESTAMP_PERIOD    16384
++#define TIMESTAMP_PERIOD    1024
+ #define VALUE_MAX_WORDS     16
+ 
+ static AudioServerPlugInHostRef host;
