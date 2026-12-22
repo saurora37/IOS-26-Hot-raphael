@@ -1,10 +1,23 @@
-# 摄像头：IMX586 常驻后摄会话（0349 / kernel-261）
+# 摄像头：IMX586 常驻后摄会话 + iOS 26 CMCapture 预览
 
-![IOS-26-HOT · RAPHAEL — IMX586 camera online](https://aka.doubaocdn.com/s/A20pmizAg4)
+Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW，CSI0 / IFE0 / SMMU）已打通内核 RAW10 常驻会话，并完成 iOS 26.5.2 CMCapture 用户态适配；**2026-12-22 实机验证 Camera.app 后置预览连续 180s 稳定出帧**（见下）。拍照快门/JPEG 落盘、前摄 / 长焦 / 超广角 / 对焦尚待接通。
 
-Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW，CSI0 / IFE0 / SMMU）已在实机跑通 **常驻会话 RAW10 采集**：内核 worker 保持 sensor、时钟、PHY0、CSID0、RDI0、IFE0、SMMU 常驻，连续 30 fps RAW10 写入 3 个预留槽，用户态 `/dev/hakios-camera` 每次 read 直接拷贝完整槽。当前仍是 RAW10→host 通路，iOS Camera 应用 UI、前摄 / 长焦 / 超广角 / 对焦尚未接通。
+## 最新进展（2026-12-22）：Camera.app 后置预览稳定出帧 ✅
 
-## 实机结果（`shim-245` / `log245`）
+- **镜像 / 库**：`shim-325-cleanlog-auto180.img`（84,901,888 B，md5 `b30bcd24894e7d0fa8ecb81ea3a8c890`）；`libhakios.media.dylib` 来自 `camera-userland-71`（177,856 B，md5 `4987b63214990ddbe4c27a21727a751a`，CI run 71 / release `camera-userland-71`）。
+- **实机日志**：clean boot `/private/var/tmp/hakios_media.log` 3154 行（overlay `.sweet-rm` 每次 boot 清空旧日志），全程 0 次 `Terminating app`、无 `Output can't be nil`。
+  - `verifyAll bypass props=0 ids=SecondaryScaler,PrimaryScaler,StillImage`
+  - `sourceStart node=BWMultiStreamCameraSourceNode errcode=0 (0x0)` ×2；`BWAudioSourceNode errcode=561145203 (0x21726573)` 与 `graphFinish ... errcode=561145203` 只记录不崩溃
+  - `PrimaryScaler: the first picture given (2212x1660 420f)`、`SecondaryScaler: the first picture given (1504x1128 420f)`
+  - `Raphael output rate`：300 帧 9.68 fps（30.89s）→ 600 帧 6.87 fps（87.13s）→ 900 帧 5.90 fps（152.25s）；日志末 frame 972、delivered 935 仍在出帧，180s 到点自动重启
+- **修复链**：
+  1. `verifyAll` 旁路从只打 `mediaserverd` 扩到所有进程（`cameracaptured` 的 `verifyColorSpaceAll` 内联 patch 生效），graph 能构建并 commit。
+  2. `probe_fig_graph_src_start` 第三参是整数 errorcode，不是 NSError；`probe_fig_graph_finish` 同理。改为 `long/int error_code` 后 `0x21726573` 不再被当对象调用 `description`（旧崩溃 `EXC_BAD_ACCESS at 0x21726573` / 线程 `com.apple.bwgraph.start-sources`）。两个修复合并进 `phone/camera/ios26-srcstartfix.patch`（commit `0bd70c3595d940fb8b138b57d490aa4d19022dad`，已推 `IOS-26-Hot` 分支 `ci/0342-audio`）。
+  3. `Output can't be nil` 根因是**无预览 sink 的 AVCaptureSession**（旧诊断 job `com.hakios.camsession` / `com.hakios.camprobe`）走 `thumbnailSinkConfiguration` 时 `[previewSinkPipeline videoThumbnailSinkOutput]` 为 nil，`-[FigCaptureVideoThumbnailSinkPipeline initWithGraph:name:videoSourceOutput:...]` 断言。移除这两个 job 后 Camera.app 全程无该异常。
+  4. `com.hakios.camlaunch` 只保留 `RunAtLoad=True`、去掉 `StartInterval=30`（避免每 30s 重开 Camera.app 只跑 24–52 帧就打断预览）。
+- **待做**：① 拍照快门（StillImage→JPEG/HEIC 落盘）实测；② fps 5.9–9.7 优化（关闭每帧高频日志/缩输出尺寸 A/B）；③ 无预览第三方 App 的 `FigCaptureVideoThumbnailSinkPipeline` nil output 防护；④ 前摄/镜头切换/色彩验收。
+
+## 实机结果（`shim-245` / `log245`：内核常驻 RAW10 会话）
 
 - 内核：`raphael-camera: persistent rear session enabled; pool=45121536, slot=15040512 bytes`
 - 启动：`session=1 start=1, persistent sensor/PHY, three reserved slots; setup=159 ms`
@@ -21,7 +34,7 @@ Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW�
 3. `shim-244` 冷读对照（无 `cam_session`）：`real RAW DMA CANDIDATE ... changed=14996578 zero=77380 written-rows=3000 ... export frames=1`、`5 frames of 5 (0 skipped) in 7.1 s`、`picture 455.2 ms`。证明 **IMX586→CSID→IFE→SMMU→CPU** 底层链路可用，问题在 0347 会话实现。
 4. 0349 改法：会话改为在 **WM_DONE** 时切换下一槽（复用冷读已验证的顺序，不在 SOF 改 `WM0_IMAGE_ADDR`）；槽数据地址加 `CAM_HEADER_BYTES`（`0x40001000/0x40E59000/0x41CB1000`，与冷读首地址一致）；重写 `sweet_camera_queue.h` 为 WM_DONE 驱动队列；结束时输出每槽 `slotdata[]` 诊断。
 
-## 补丁 / CI / 镜像校验
+## 补丁 / CI / 镜像校验（0349 / kernel-261 阶段）
 
 - 补丁：`0349-sweet-raphael-camera-session-wmdone.patch`，7,494 B，md5 `f5ba485d9cad9d73136e388627b78296`，CDN https://aka.doubaocdn.com/s/pIIiyXwUB9
 - fetch 脚本：`xnu/patches-26/0349a-fetch-camera.sh`，已推 `saurora37/IOS-26-Hot` 分支 `ci/0342-audio` commit `5b6c51f8d2c63ccc9caaea4d250ff644dc44a49d`
@@ -32,6 +45,7 @@ Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW�
 
 ## 仍待做
 
-- 用户肉眼确认 0348 + kernel-261 下底部/偶发白噪点带是否消失；继续 GPU / SpringBoard 长期稳定。
-- 把 IMX586 RAW10 接入 iOS 摄像头栈（ISP 调色 `/redwood/fw/camera-imx586.isp`、mediaserverd / camera_avtest、Camera UI）。
-- 前摄 S5K3T2、长焦 OV8856、超广角 S5K3L6、对焦/曝光闭环。
+- 实测 Camera.app 拍照快门（StillImage→JPEG/HEIC 落盘）；注意不要再启用无预览 CLI 会话（会触发 `Output can't be nil`）。
+- 优化预览 fps（5.9–9.7 → 目标 15–30 fps）。
+- 若需支持第三方/无预览相机 App，修 `FigCaptureVideoThumbnailSinkPipeline` 对 nil `videoSourceOutput` 的处理。
+- 前摄 S5K3T2、长焦 OV8856、超广角 S5K3L6、对焦/曝光闭环与色彩验收。
