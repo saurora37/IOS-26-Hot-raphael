@@ -4,11 +4,22 @@
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/0342-audio` 承载 raphael 的音频/摄像头/ADSP 用户态 CI 改动）。
 
-本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）**。
+本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ GPU SMMU fault / DeviceLost 修复（Turnip 0110）**。
 
 
 
-## 最新状态（2026-12-21）
+## 最新状态（2026-12-22）
+
+### ✅ 摄像头：Camera.app 后置预览实机稳定出帧 180s（`shim-325` / `camera-userland-71`）
+
+- **镜像 / 库**：`shim-325-cleanlog-auto180.img`（84,901,888 B，md5 `b30bcd24894e7d0fa8ecb81ea3a8c890`）；`libhakios.media.dylib` 来自 `camera-userland-71`（177,856 B，md5 `4987b63214990ddbe4c27a21727a751a`，CI release `camera-userland-71`）。
+- **实机证据（clean boot 日志 3154 行，0 次 `Terminating app`、无 `Output can't be nil`）**：
+  - `probe verifyAll bypass props=0 ids=SecondaryScaler,PrimaryScaler,StillImage`
+  - `sourceStart ... node=BWMultiStreamCameraSourceNode errcode=0` ×2；`BWAudioSourceNode errcode=561145203`、`graphFinish ... errcode=561145203` 仅记录不崩
+  - 双路 scaler 首帧：`PrimaryScaler 2212x1660 420f`、`SecondaryScaler 1504x1128 420f`
+  - `output rate` 300/600/900 帧回调：9.68 fps（30.89s）→ 6.87 fps（87.13s）→ 5.90 fps（152.25s）；日志末 frame 972 / delivered 935 仍在出帧，180s 到点自动回 fastboot
+- **本轮修复**：① `verifyAll` 旁路扩到所有进程（`cameracaptured` 也 inline patch）；② `probe_fig_graph_src_start` / `probe_fig_graph_finish` 的 error 参改为整数 `long/int error_code`，消除把 `0x21726573` 当 NSError 的 `EXC_BAD_ACCESS`（合并入 `phone/camera/ios26-srcstartfix.patch`，commit `0bd70c3595d940fb8b138b57d490aa4d19022dad`）；③ 移除旧的 `com.hakios.camsession` / `com.hakios.camprobe` 无预览诊断 job（它们会走 thumbnail sink 触发 `Output can't be nil`）；④ `com.hakios.camlaunch` 去掉 `StartInterval=30`，只 `RunAtLoad=True` 开一次 Camera.app；⑤ overlay `.sweet-rm` 加入 `private/var/tmp/hakios_media.log`，每次启动清空日志，避免跨启动旧日志污染排查。
+- **仍待做**：拍照快门（StillImage→JPEG/HEIC 落盘）实测；预览 fps 5.9–9.7 优化；无预览第三方 App 的 `FigCaptureVideoThumbnailSinkPipeline` nil output 防护；前摄/镜头切换/色彩验收。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
 
 ### ✅ GPU SMMU fault / DeviceLost 修复（Turnip 0110 BO-finish 锁修复，实机启动 180s 验证）
 
@@ -29,11 +40,11 @@
 
 ### 其它方向当前状态
 
-- **后置摄像头（IMX586）**：`0349 / kernel-261` 常驻会话实机通过（`camera_test` 5/5 帧 RAW10、`written-rows=3000`）；`0347` 常驻会话、`0344/0346` 冷读缓存、`0343` stage-B 探针、`0348` 白噪点 dcache 修复见 [`docs/CAMERA.md`](docs/CAMERA.md)。iOS 26.5.2 CMCapture 的 8 个 hook 与 `initWithDefaultDeviceCreateFunction:` 已适配（`camera-userland-2/3`），Camera.app 预览/色彩/前摄仍待最终验收。
+- **后置摄像头（IMX586）**：内核 `/dev/hakios-camera` RAW10 常驻会话（`0349 / kernel-261`）与 `camera_test` 已通；iOS 26.5.2 CMCapture/AVFoundation 经 `libhakios.media.dylib` 适配后，**Camera.app 后置预览（2212×1660 + 1504×1128 双路）连续 180s 稳定出帧**，见上。
 - **GPU / 显示**：Adreno 640 bring-up、1008 MB pool + best-fit、GPU staging 双缓冲呈现（18–52 fps）；`0348` 给 `stage_copy_one()` memcpy 后补目标 dcache clean，白噪点带已消失。**Turnip 0110 BO-finish 锁修复（shim-268）实机启动/渲染 180s 无 SMMU fault、无 DeviceLost、无 commandBuffer refused**；剩余 `backboardd ogl-context.cpp:1186 push_surface` 断言待交互长测、60 fps 优化、Metal/Turnip 直通。详见 [`docs/GPU.md`](docs/GPU.md)。
 - **蓝牙**：`btbridge + libbtvirt` 虚拟 HCI + WCN3990；run167 后 `bluetoothd` 全程零崩溃、HCI 初始化完成、14 轮命令/响应正常；设置页开关/地址/搜索的真实 UI 验收仍待做。
 - **Wi-Fi / 电量计 / 触摸**：Wi-Fi WCN3990 曾完成 WPA2 关联 + DHCP；`0341` 修 `btbridge/wland` RPMH 锁并发；PM8150B 电量计读数正常；Goodix GT9886/GT9889 触摸可用。
-- **未通**：基带/移动数据/通话、前摄/长焦/超广角应用接入、振动/rdar、壁纸 HEIC 探针实机验证。
+- **未通**：基带/移动数据/通话、前摄/长焦/超广角应用接入、相机拍照落盘、振动/rdar。
 
 ## 硬件驱动状态（摘要）
 
@@ -45,7 +56,7 @@
 | Wi-Fi | 🟡 部分 | WCN3990 关联 + DHCP 曾通；长期稳定性待验 |
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
 | GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；**Turnip 0110 修复 shim-268 启动 180s 无 SMMU fault/DeviceLost（log268），交互长测待做** |
-| 摄像头（IMX586） | 🟡 内核/RAW 通 | 0349 / kernel-261 常驻会话 + `camera_test` 通过；iOS UI 待验收 |
+| 摄像头（IMX586） | 🟢 预览打通 | **shim-325 / camera-userland-71：Camera.app 后置预览 180s 双路出帧（935+ 帧）；拍照/前摄/色彩待验** |
 | 蓝牙 | 🟡 部分 | run167 `bluetoothd` 稳定、HCI init 完成；UI 验收待做 |
 | 基带 / 移动数据 / 通话 | ❌ | 基带资料已提取，MPSS/rmtfs 仅尝试 |
 | 振动 / rdar | ❌ | PM8150B ERM / `/dev/hakios-haptic` 未接 |
@@ -57,7 +68,7 @@
 |---|---|
 | `docs/AUDIO.md` | 音频全链路、log192 首次出声、shim-252→264 破音定位与 `TIMESTAMP_PERIOD=1024` 修复、日志判据 |
 | `docs/GPU.md` | GPU SMMU fault 证据链（log266/267）、Turnip 旧缓存根因、0110 BO-finish 锁修复、`turnip-fix` CI、shim-268 log268 验证 |
-| `docs/CAMERA.md` | IMX586 常驻相机会话、launchd 缓存坑、冷读对照与镜像校验 |
+| `docs/CAMERA.md` | IMX586 常驻相机会话、launchd 缓存坑、冷读对照、iOS 26 CMCapture 适配与 shim-325 预览验证 |
 | `docs/BRINGUP.md` | 显示/触摸 bring-up 顺序、黑名单与调试手法 |
 | `patches/0110-bo-finish-clears-under-lock.patch` | Turnip `tu_knl_darwin.cc` BO-finish 持锁清 BO 修复 |
 | `patches/0342-audio-ts1024.patch` / `.b64` | 破音修复补丁（`phone/audio/audio_plugin.c`） |
@@ -71,17 +82,18 @@
 
 > ⚠️ 系统文件请自行准备：本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件。
 
-- 音频/摄像头/ADSP 用户态源码与 CI：`saurora37/IOS-26-Hot` 分支 `ci/0342-audio`，workflows `audio-ci.yml`、`camera-userland.yml`、`turnip-fix.yml`；release `audio-0342-ci`、`camera-userland-2/3`、`turnip-fix-10`。
+- 音频/摄像头/ADSP 用户态源码与 CI：`saurora37/IOS-26-Hot` 分支 `ci/0342-audio`，workflows `audio-ci.yml`、`camera-userland.yml`、`turnip-fix.yml`；release `audio-0342-ci`、`camera-userland-71`、`turnip-fix-10`。
+- 摄像头用户态构建：`phone/camera/build.sh` 依次 apply inject_media、probes/status b64、camera_device、format-fix、colorinfo、colorprobe、colorbypass、srcstartfix patch，编 `libhakios.media.dylib` 发布到 release `camera-userland-<run>`。
 - 音频构建：在 `phone/adsp/build.sh` 依次 apply 基础 `0342-audio.patch.b64`、`gz`、`fmt`、`dsp`、`sdl`、`nulltopo`、`tdmssize`、`shmprim`、`shmhold`、`tdm16`、`halprime`、`halclk`、`ts1024`；`ts1024` 把 `TIMESTAMP_PERIOD 16384 → 1024`。
 - GPU Turnip 构建：`turnip-fix.yml` 固定 UniXNU `cd1b9757` + Mesa `85fda3b3`，apply UniXNU 9 个 Mesa patch + `phone/turnip/patches/0100-sweet-fetch-gmem-min-draws.patch` + `tools/turnip-patches/0110-bo-finish-clears-under-lock.patch`，用预编译 glslang 16.7.0 编译，strip+codesign 后发布 `turnip-fix-<run>`。
-- 内核补丁（显示/触摸/GPU/相机/电池）都在上游 `ci/0342-audio` 的 `xnu/patches-26/`，按 `0325`..`0350` 顺序 apply；`kernel-262` / shim-267/268 为当前基线。
+- 内核补丁（显示/触摸/GPU/相机/电池）都在上游 `ci/0342-audio` 的 `xnu/patches-26/`，按 `0325`..`0350` 顺序 apply；`kernel-262` / shim-267/268 为 GPU 基线，shim-325 为相机基线。
 - 镜像打包：`tools/pack_sweetxnu.py` + `tools/make_shim.py`；raphael 需要 `sweetpanelh=2340` boot-arg。
 
 ## 踩坑（别重试）
 
 - 内核里自建 DSI 全量 reinit、`sweetfb_pinit=9`、用 `/dev/mem` 摸寄存器、手调 DSI PHY timing、写 `0x0AC BIT24`、单次 >256 B FIFO 命令、`sweetfb_gpustride=4320`、用 SPMI 回读 LCDB、拿 RDPM 当唯一判据。
 - 音频：`TIMESTAMP_PERIOD` 不要回到 16384；`hal_debug_patch.py` 的 `do_io` anchor 不能破坏诊断/新逻辑要放在 `shm_write_speaker()` 之后；TFA `0x22` 的 TDMSSIZE 语义见 `docs/AUDIO.md`。
-- 相机：`/System/Library/xpc/launchd.plist` 缓存才会让 launchd 跑自定义 job，单放 LaunchDaemons plist 不生效。
+- 相机：`/System/Library/xpc/launchd.plist` 缓存才会让 launchd 跑自定义 job，单放 LaunchDaemons plist 不生效；`probe_fig_graph_finish` 第三参是 error code 不是 NSError；不要在系统里启用无 preview layer 的 CLI 相机会话（`FigCaptureVideoThumbnailSinkPipeline` 会因 nil `videoSourceOutput` 抛 `Output can't be nil`）；日志文件要加 `.sweet-rm` 否则跨启动追加污染。
 - GPU/Turnip：`userland.yml` 的 Turnip 缓存 key 只含 Oct 26 `cd1b9757`，不要假设它重编了 Turnip；`if ! cmd` 会吞失败码，必须 `set +e; cmd; rc=$?; set -e`；`glslangValidator` 在 Khronos zip 里是符号链接，`find -type f` 找不到；arm64 macOS runner 队列不可用，用 `macos-15-intel`；`brew install glslang spirv-tools` 源码编译极慢，用预编译 glslang 16.7.0。
 
 ## Credits / License
