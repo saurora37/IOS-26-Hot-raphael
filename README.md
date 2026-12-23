@@ -42,9 +42,10 @@
 
 - **后置摄像头（IMX586）**：内核 `/dev/hakios-camera` RAW10 常驻会话（`0349 / kernel-261`）与 `camera_test` 已通；iOS 26.5.2 CMCapture/AVFoundation 经 `libhakios.media.dylib` 适配后，**Camera.app 后置预览（2212×1660 + 1504×1128 双路）连续 180s 稳定出帧**，见上。
 - **GPU / 显示**：Adreno 640 bring-up、1008 MB pool + best-fit、GPU staging 双缓冲呈现（18–52 fps）；`0348` 给 `stage_copy_one()` memcpy 后补目标 dcache clean，白噪点带已消失。**Turnip 0110 BO-finish 锁修复（shim-268）实机启动/渲染 180s 无 SMMU fault、无 DeviceLost、无 commandBuffer refused**；剩余 `backboardd ogl-context.cpp:1186 push_surface` 断言待交互长测、60 fps 优化、Metal/Turnip 直通。详见 [`docs/GPU.md`](docs/GPU.md)。
-- **蓝牙**：`btbridge + libbtvirt` 虚拟 HCI + WCN3990；run167 后 `bluetoothd` 全程零崩溃、HCI 初始化完成、14 轮命令/响应正常；设置页开关/地址/搜索的真实 UI 验收仍待做。
+- **蓝牙**：`btbridge + libbtvirt` 虚拟 HCI + WCN3990；**2026-12-23 实机（shim-340）：NVM tag2 写入真实 BD_ADDR `20:f4:78:01:4b:24` 并回读一致，launchd `BT_DEVICE_ADDRESS` 与 ADT `/chosen/mac-address-bluetooth0` 同步改真实 MAC；连续约 2 小时 `STATS ... client=8 drop=0` 稳定**；设置页开关/搜索真实 UI 验收仍待做。
 - **Wi-Fi / 电量计 / 触摸**：Wi-Fi WCN3990 曾完成 WPA2 关联 + DHCP；`0341` 修 `btbridge/wland` RPMH 锁并发；PM8150B 电量计读数正常；Goodix GT9886/GT9889 触摸可用。
-- **未通**：基带/移动数据/通话、前摄/长焦/超广角应用接入、相机拍照落盘、振动/rdar。
+- **SIM 读卡 / 基带**：**2026-12-23 实机（shim-340）：补全 194 个 stock `modem_pr/**` MCFG 后 modem online，`cellulard` 自动置 DMS online；`cellprobe` 连续 6 轮 `sim_present=true, sim_slot=2, sim_state=present, app_type=usim, app_state=ready, reg_state=registered, rat=lte, mcc=460, mnc=01, operator_name=UNICOM, rsrp_dbm=-91, bars_0_to_4=3`**；`cellulard` 连续 2 小时 `sim=yes(slot 2,ready)`。详见 [`docs/RADIO.md`](docs/RADIO.md)。
+- **未通**：语音通话/移动数据/短信、前摄/长焦/超广角应用接入、相机拍照落盘、振动/rdar。
 
 ## 硬件驱动状态（摘要）
 
@@ -57,8 +58,8 @@
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
 | GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；**Turnip 0110 修复 shim-268 启动 180s 无 SMMU fault/DeviceLost（log268），交互长测待做** |
 | 摄像头（IMX586） | 🟢 预览打通 | **shim-325 / camera-userland-71：Camera.app 后置预览 180s 双路出帧（935+ 帧）；拍照/前摄/色彩待验** |
-| 蓝牙 | 🟡 部分 | run167 `bluetoothd` 稳定、HCI init 完成；UI 验收待做 |
-| 基带 / 移动数据 / 通话 | ❌ | 基带资料已提取，MPSS/rmtfs 仅尝试 |
+| 蓝牙 | 🟢 链路/地址打通 | **shim-340：真实 BD_ADDR `20:f4:78:01:4b:24`、`drop=0` 稳定 2h；UI 开关/搜索目视待做** |
+| SIM 读卡 / 基带 | 🟢 SIM 读卡打通 | **shim-340：`sim_present=true/app_state=ready`、LTE UNICOM 460-01 已注册 3/4 格；通话/数据/短信待验** |
 | 振动 / rdar | ❌ | PM8150B ERM / `/dev/hakios-haptic` 未接 |
 | 壁纸 HEIC | ⏳ 准备 | `heic_probe` 已构建进 shim-250/251，待实机 |
 
@@ -69,7 +70,10 @@
 | `docs/AUDIO.md` | 音频全链路、log192 首次出声、shim-252→264 破音定位与 `TIMESTAMP_PERIOD=1024` 修复、日志判据 |
 | `docs/GPU.md` | GPU SMMU fault 证据链（log266/267）、Turnip 旧缓存根因、0110 BO-finish 锁修复、`turnip-fix` CI、shim-268 log268 验证 |
 | `docs/CAMERA.md` | IMX586 常驻相机会话、launchd 缓存坑、冷读对照、iOS 26 CMCapture 适配与 shim-325 预览验证 |
+| `docs/RADIO.md` | 蓝牙真实 BD_ADDR/NVM 优化（shim-340）与 SIM 读卡/MCFG/`cellulard` 修复实机证据 |
 | `docs/BRINGUP.md` | 显示/触摸 bring-up 顺序、黑名单与调试手法 |
+| `patches/bt-raphael-021aa43.patch` | `ci/bt-raphael` 蓝牙 NVM/BD_ADDR 修改 + 专用 CI |
+| `patches/cellular-d2de41c.patch` | `ci/cellular` `qmicli --wait` 修改 + 蜂窝用户态 CI |
 | `patches/0110-bo-finish-clears-under-lock.patch` | Turnip `tu_knl_darwin.cc` BO-finish 持锁清 BO 修复 |
 | `patches/0342-audio-ts1024.patch` / `.b64` | 破音修复补丁（`phone/audio/audio_plugin.c`） |
 | `patches/raphael-0325.patch.b64.part1` `.part2` | 早期显示偏移 + 触摸总补丁（gzip+base64 分片） |
@@ -83,6 +87,7 @@
 > ⚠️ 系统文件请自行准备：本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件。
 
 - 音频/摄像头/ADSP 用户态源码与 CI：`saurora37/IOS-26-Hot` 分支 `ci/0342-audio`，workflows `audio-ci.yml`、`camera-userland.yml`、`turnip-fix.yml`；release `audio-0342-ci`、`camera-userland-71`、`turnip-fix-10`。
+- 蓝牙 / 蜂窝用户态：分支 `ci/bt-raphael`（workflow `bt-raphael.yml`，release `bt-raphael-2`）与 `ci/cellular`（workflow `cellular-userland.yml`，release `cellular-userland-1`）；改动补丁见 `patches/bt-raphael-021aa43.patch`、`patches/cellular-d2de41c.patch`。
 - 摄像头用户态构建：`phone/camera/build.sh` 依次 apply inject_media、probes/status b64、camera_device、format-fix、colorinfo、colorprobe、colorbypass、srcstartfix patch，编 `libhakios.media.dylib` 发布到 release `camera-userland-<run>`。
 - 音频构建：在 `phone/adsp/build.sh` 依次 apply 基础 `0342-audio.patch.b64`、`gz`、`fmt`、`dsp`、`sdl`、`nulltopo`、`tdmssize`、`shmprim`、`shmhold`、`tdm16`、`halprime`、`halclk`、`ts1024`；`ts1024` 把 `TIMESTAMP_PERIOD 16384 → 1024`。
 - GPU Turnip 构建：`turnip-fix.yml` 固定 UniXNU `cd1b9757` + Mesa `85fda3b3`，apply UniXNU 9 个 Mesa patch + `phone/turnip/patches/0100-sweet-fetch-gmem-min-draws.patch` + `tools/turnip-patches/0110-bo-finish-clears-under-lock.patch`，用预编译 glslang 16.7.0 编译，strip+codesign 后发布 `turnip-fix-<run>`。
