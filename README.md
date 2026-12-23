@@ -10,6 +10,15 @@
 
 ## 最新状态（2026-12-24）
 
+### ✅ 组合镜像 `shim-342ai`：SIM/WiFi/BT + GPU allowlist + 震动 `/dev/hakios-haptic` 实机打通（2026-12-24 凌晨）
+
+- **镜像**：`shim-342ai-gpu-haptic5.img`（87,711,744 B，md5 `6a661170d51a20412ea5e2b493f050f5`，脚本 `mk342ai_gpu_haptic5.py`，以相机实测通过的 `shim-342ac` 为底，合并 340 `btbridge`/`libbtvirt` + `cellulard`/`qmicli` + 7 个 BT 固件与真实 MAC + 中国区精简 `modem_pr` 43 文件 1.13MB、GPU Metal 白名单、签名 `hapticprobe`）。
+- **实机结果**（启动约 366s 后正常回 fastboot）：`cellprobe` `sim_present=true, app_state=ready, radio_mode=online, reg_state=registered, rat=lte, mcc=460, mnc=01, operator_name=UNICOM, rsrp_dbm=-89, bars_0_to_4=3, ps_attached=true, voice_svc_ready=true, data_connected=false`；`wland` WPA2 keys installed 后 `joined '杂鱼~杂鱼~'`（57–87s）；`btbridge` `BD_ADDR 20:f4:78:01:4b:24`、NVM 4710B、`HCI Reset CC status=0`（`btvirt` 仍 1 次 `FATAL_HOOK reason=621 OI_DHCI_VENDOR_OPCODE`）。
+- **GPU 优化**：`/private/var/local/mtl2-clients` 从 `*\n-PosterBoard` 改为显式白名单 `SpringBoard\ncameracaptured`（backboardd 始终放行）。`chronod`/`iconservicesagent` 不再初始化 Turnip（`not listed (/var/local/mtl2-clients): no Metal device`），342ad 的 `chronod: device refused: OutOfMemory(Device)` 消失；`backboardd hot-prime` 38.0s→15.7s，`cameracaptured` 仍成功得到 `Turnip Adreno (TM) 640`。剩余 `tile_downsample_*`/`tile_simd_blur_*`/`tile_average_luma*`（`Compile(NeedsInput(TileAttachments))`）与 `adjustEvmPyramidColor`（`Imageblocks NotImplemented`）被 Turnip 拒绝。
+- **震动**：手写 ARM64 Mach-O `hapticprobe`（`mk_hapticprobe.py`，16,664 B）修正 `LC_LOAD_DYLINKER(0xe)` + `LC_LOAD_DYLIB libSystem` + `LC_CODE_SIGNATURE(0x1d)` ad-hoc CodeDirectory 签名后，实机 launchd `hapticprobe[66]` 正常 `exit(0)`；日志 `/private/var/local/hapticprobe.log` = `OK\nW1\n`，证明 `/dev/hakios-haptic` 打开成功、`write('t')` 返回 1（驱动已接受并触发一次 80ms click）。系统级 VibeSynth/AudioServices/HotAudio Actuator 仍未接（未 `start_io object=7`）。
+- **壁纸未通**：PosterBoard 仍崩在 `PBFModalRootViewController initWithScene:dataStore:`，崩溃寄存器显示 `[sharedInstance dataStore]` 返回 nil（x25=0）；`PRBPosterExtensionDataStore/59` 为空，SpringBoard 壁纸仍 `none`。
+- **踩坑**：fastboot boot 临时镜像上限约 84–85 MiB（89.36MB 版 Booting 后即回 fastboot，83.65MB 版可启动）；手写 Mach-O 无有效签名/load command 时 launchd 日志报 `OS_REASON_EXEC`（查 `/private/var/log/com.apple.xpc.launchd/launchd.log`）。
+
 ### ✅ 摄像头：Camera.app 前摄预览图完整打通并持续出帧（`shim-342ac`）
 
 - **镜像 / 库**：`shim-342ac-audiopatch.img`（87,539,712 B，md5 `56cd946e7d6a09b7790ae28afac809fd`，脚本 `mk342ac_camera.py`）；`libhakios.media.dylib`（182,128 B，md5 `e6b7385fb2114ea9e059dc8b1d4168d6`）由 `camera-userland-111` 二进制 patch + `rcodesign 0.29.0` ad-hoc 重签得到。
@@ -58,7 +67,7 @@
 - **蓝牙**：`btbridge + libbtvirt` 虚拟 HCI + WCN3990；**2026-12-23 实机（shim-340）：NVM tag2 写入真实 BD_ADDR `20:f4:78:01:4b:24` 并回读一致，launchd `BT_DEVICE_ADDRESS` 与 ADT `/chosen/mac-address-bluetooth0` 同步改真实 MAC；连续约 2 小时 `STATS ... client=8 drop=0` 稳定**；设置页开关/搜索真实 UI 验收仍待做。
 - **Wi-Fi / 电量计 / 触摸**：Wi-Fi WCN3990 曾完成 WPA2 关联 + DHCP；`0341` 修 `btbridge/wland` RPMH 锁并发；PM8150B 电量计读数正常；Goodix GT9886/GT9889 触摸可用。
 - **SIM 读卡 / 基带**：**2026-12-23 实机（shim-340）：补全 194 个 stock `modem_pr/**` MCFG 后 modem online，`cellulard` 自动置 DMS online；`cellprobe` 连续 6 轮 `sim_present=true, sim_slot=2, sim_state=present, app_type=usim, app_state=ready, reg_state=registered, rat=lte, mcc=460, mnc=01, operator_name=UNICOM, rsrp_dbm=-91, bars_0_to_4=3`**；`cellulard` 连续 2 小时 `sim=yes(slot 2,ready)`。详见 [`docs/RADIO.md`](docs/RADIO.md)。
-- **未通**：语音通话/移动数据/短信、长焦/超广角应用接入、相机拍照落盘、振动/rdar。前摄 S5K3T2 已通过 `shim-342ac` 实现 Camera.app 预览持续出帧（见上）。
+- **未通**：语音通话/移动数据/短信、长焦/超广角应用接入、相机拍照落盘、系统级震动链/rdar、壁纸。前摄 S5K3T2 已通过 `shim-342ac` 实现 Camera.app 预览持续出帧；`shim-342ai` 已实机打通 SIM/WiFi关联/BT MAC/GPU allowlist/震动 `/dev/hakios-haptic` 写入（见上）。
 
 ## 硬件驱动状态（摘要）
 
@@ -67,13 +76,13 @@
 | CPU / 中断 / UFS / RPMh / SPMI / RTC / 电源键 | ✅ | XNU 12377.121.6；8 核 Kryo 485；UFS `darwin` 卷 |
 | 显示 / 触摸 | ✅ | 1080×2340 AMOLED；Goodix GT9886/GT9889；`rmxhaptic=0` |
 | 电池 / 电量计 | ✅ 读数 | PM8150B FG（`0330`）；充电输入只读 |
-| Wi-Fi | 🟡 部分 | WCN3990 关联 + DHCP 曾通；长期稳定性待验 |
+| Wi-Fi | 🟡 部分 | WCN3990 `shim-342ai` 实机 WPA2 keys + joined `杂鱼~杂鱼~`（57–87s）；DHCP/长期稳定性待验 |
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
-| GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；**Turnip 0110 修复 shim-268 启动 180s 无 SMMU fault/DeviceLost（log268），交互长测待做** |
+| GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；Turnip 0110 修复 shim-268 无 SMMU fault/DeviceLost；**shim-342ai `mtl2-clients` 白名单消 chronod OOM、hot-prime 38→15.7s**；tile pipeline 待做 |
 | 摄像头（IMX586 + S5K3T2 前摄） | 🟢 前后摄预览打通 | **后摄：shim-325 / camera-userland-71 后置预览 180s 双路出帧（935+ 帧）；前摄：shim-342ac 预览图完整建立并连续 2 分钟出帧（759 帧、fps 4.95、0 崩溃，`out=0x0`=0、`graph stop`=0）；拍照/fps 优化/色彩待验** |
 | 蓝牙 | 🟢 链路/地址打通 | **shim-340：真实 BD_ADDR `20:f4:78:01:4b:24`、`drop=0` 稳定 2h；UI 开关/搜索目视待做** |
 | SIM 读卡 / 基带 | 🟢 SIM 读卡打通 | **shim-340：`sim_present=true/app_state=ready`、LTE UNICOM 460-01 已注册 3/4 格；通话/数据/短信待验** |
-| 振动 / rdar | ❌ | PM8150B ERM / `/dev/hakios-haptic` 未接 |
+| 振动 / rdar | 🟡 驱动+节点已通 | **shim-342ai：`hapticprobe` 打开 `/dev/hakios-haptic` 且 `write(t)=1`（`OK/W1`）；系统 VibeSynth/UI 链待接** |
 | 壁纸 HEIC | ⏳ 准备 | `heic_probe` 已构建进 shim-250/251，待实机 |
 
 ## 仓库结构
