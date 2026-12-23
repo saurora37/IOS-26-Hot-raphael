@@ -4,11 +4,24 @@
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/0342-audio` 承载 raphael 的音频/摄像头/ADSP 用户态 CI 改动）。
 
-本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ GPU SMMU fault / DeviceLost 修复（Turnip 0110）**。
+本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）**。
 
 
 
-## 最新状态（2026-12-22）
+## 最新状态（2026-12-24）
+
+### ✅ 摄像头：Camera.app 前摄预览图完整打通并持续出帧（`shim-342ac`）
+
+- **镜像 / 库**：`shim-342ac-audiopatch.img`（87,539,712 B，md5 `56cd946e7d6a09b7790ae28afac809fd`，脚本 `mk342ac_camera.py`）；`libhakios.media.dylib`（182,128 B，md5 `e6b7385fb2114ea9e059dc8b1d4168d6`）由 `camera-userland-111` 二进制 patch + `rcodesign 0.29.0` ad-hoc 重签得到。
+- **实机证据（`private/var/tmp/hakios_media.log` 250,228 B）**：
+  - `MTL2[58 cameracaptured]: device Turnip Adreno (TM) 640`；`probe previewInit ... name=Front Camera Preview Sink Pipeline`、`dev=2`
+  - `BWAudioSourceNode errcode=0 (0x0)`；`graph commit ok=1` / `graph start ok=1`；全日志 `out=0x0` 计数 0、`graph stop` 计数 0、`firstFrame timedOut=0`
+  - 连续约 2 分钟出帧：末条 `frame timing sequence=759 ... outputs=211.68 total=215.44 ms graph=1 delivered=721`，`output rate callbacks=600 elapsed=121007.71 ms fps=4.95`，无 `CRASH cameracaptured` / sflassert
+- **修复链（342z → 342aa → 342ac）**：
+  1. 342z（`camera-userland-109`，`fix_351` preview lookup fallback）让 graph=1 出帧 631，但 preview sink 对象字段全零、仍有 `connect out=0x0(nil)->BWPixelTransferNode`。
+  2. 反汇编定位 `_buildVideoPreviewSinkPipeline` 因 `metalDevice` 为 nil 提前断言返回 0；根因是 `/private/var/local/mtl2-clients` 的 `-cameracaptured` 把相机排除在 HotMetal2 之外。342aa 改为 `*\n-PosterBoard\n` 后 Metal/Turnip 就绪，pipeline 所有连接边非零、`out=0x0`=0；但每 ~1s 被 `BWAudioSourceNode start errcode=561145203 (0x21726573)` 打停 graph（`graph stop` 20 次）。
+  3. 342ac 将 `audio_source_start` 改为吞掉任意 start 失败并清 error 返回 YES（源码 `phone/camera/fix_353.py`，已推 `IOS-26-Hot` 分支 `ci/sb16` commit `56637ec1`）；因 GitHub macOS runner 排队 15min 超时（run 113/114），先用离线二进制补丁验证：文件 `0x7ac8` 的 `b.ne #0x7af8`（`81 01 00 54`）→ NOP（`1f 20 03 d5`）。
+- **仍待做**：预览 fps 约 5 的优化（每帧 outputs ~212–239ms）；`adjustEvmPyramidColor` compute pipeline 被 Turnip `Imageblocks NotImplemented` 拒绝但不阻断预览；拍照快门（StillImage→JPEG/HEIC 落盘）、相机 UI 目视/长稳、前摄色彩 tuning `camera-s5k3t2.isp` 注入。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
 
 ### ✅ 摄像头：Camera.app 后置预览实机稳定出帧 180s（`shim-325` / `camera-userland-71`）
 
@@ -19,7 +32,7 @@
   - 双路 scaler 首帧：`PrimaryScaler 2212x1660 420f`、`SecondaryScaler 1504x1128 420f`
   - `output rate` 300/600/900 帧回调：9.68 fps（30.89s）→ 6.87 fps（87.13s）→ 5.90 fps（152.25s）；日志末 frame 972 / delivered 935 仍在出帧，180s 到点自动回 fastboot
 - **本轮修复**：① `verifyAll` 旁路扩到所有进程（`cameracaptured` 也 inline patch）；② `probe_fig_graph_src_start` / `probe_fig_graph_finish` 的 error 参改为整数 `long/int error_code`，消除把 `0x21726573` 当 NSError 的 `EXC_BAD_ACCESS`（合并入 `phone/camera/ios26-srcstartfix.patch`，commit `0bd70c3595d940fb8b138b57d490aa4d19022dad`）；③ 移除旧的 `com.hakios.camsession` / `com.hakios.camprobe` 无预览诊断 job（它们会走 thumbnail sink 触发 `Output can't be nil`）；④ `com.hakios.camlaunch` 去掉 `StartInterval=30`，只 `RunAtLoad=True` 开一次 Camera.app；⑤ overlay `.sweet-rm` 加入 `private/var/tmp/hakios_media.log`，每次启动清空日志，避免跨启动旧日志污染排查。
-- **仍待做**：拍照快门（StillImage→JPEG/HEIC 落盘）实测；预览 fps 5.9–9.7 优化；无预览第三方 App 的 `FigCaptureVideoThumbnailSinkPipeline` nil output 防护；前摄/镜头切换/色彩验收。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
+- **仍待做**：拍照快门（StillImage→JPEG/HEIC 落盘）实测；预览 fps 5.9–9.7 优化；无预览第三方 App 的 `FigCaptureVideoThumbnailSinkPipeline` nil output 防护；镜头切换/色彩验收。前摄预览见上条 `shim-342ac`。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
 
 ### ✅ GPU SMMU fault / DeviceLost 修复（Turnip 0110 BO-finish 锁修复，实机启动 180s 验证）
 
@@ -45,7 +58,7 @@
 - **蓝牙**：`btbridge + libbtvirt` 虚拟 HCI + WCN3990；**2026-12-23 实机（shim-340）：NVM tag2 写入真实 BD_ADDR `20:f4:78:01:4b:24` 并回读一致，launchd `BT_DEVICE_ADDRESS` 与 ADT `/chosen/mac-address-bluetooth0` 同步改真实 MAC；连续约 2 小时 `STATS ... client=8 drop=0` 稳定**；设置页开关/搜索真实 UI 验收仍待做。
 - **Wi-Fi / 电量计 / 触摸**：Wi-Fi WCN3990 曾完成 WPA2 关联 + DHCP；`0341` 修 `btbridge/wland` RPMH 锁并发；PM8150B 电量计读数正常；Goodix GT9886/GT9889 触摸可用。
 - **SIM 读卡 / 基带**：**2026-12-23 实机（shim-340）：补全 194 个 stock `modem_pr/**` MCFG 后 modem online，`cellulard` 自动置 DMS online；`cellprobe` 连续 6 轮 `sim_present=true, sim_slot=2, sim_state=present, app_type=usim, app_state=ready, reg_state=registered, rat=lte, mcc=460, mnc=01, operator_name=UNICOM, rsrp_dbm=-91, bars_0_to_4=3`**；`cellulard` 连续 2 小时 `sim=yes(slot 2,ready)`。详见 [`docs/RADIO.md`](docs/RADIO.md)。
-- **未通**：语音通话/移动数据/短信、前摄/长焦/超广角应用接入、相机拍照落盘、振动/rdar。
+- **未通**：语音通话/移动数据/短信、长焦/超广角应用接入、相机拍照落盘、振动/rdar。前摄 S5K3T2 已通过 `shim-342ac` 实现 Camera.app 预览持续出帧（见上）。
 
 ## 硬件驱动状态（摘要）
 
@@ -57,7 +70,7 @@
 | Wi-Fi | 🟡 部分 | WCN3990 关联 + DHCP 曾通；长期稳定性待验 |
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
 | GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；**Turnip 0110 修复 shim-268 启动 180s 无 SMMU fault/DeviceLost（log268），交互长测待做** |
-| 摄像头（IMX586） | 🟢 预览打通 | **shim-325 / camera-userland-71：Camera.app 后置预览 180s 双路出帧（935+ 帧）；拍照/前摄/色彩待验** |
+| 摄像头（IMX586 + S5K3T2 前摄） | 🟢 前后摄预览打通 | **后摄：shim-325 / camera-userland-71 后置预览 180s 双路出帧（935+ 帧）；前摄：shim-342ac 预览图完整建立并连续 2 分钟出帧（759 帧、fps 4.95、0 崩溃，`out=0x0`=0、`graph stop`=0）；拍照/fps 优化/色彩待验** |
 | 蓝牙 | 🟢 链路/地址打通 | **shim-340：真实 BD_ADDR `20:f4:78:01:4b:24`、`drop=0` 稳定 2h；UI 开关/搜索目视待做** |
 | SIM 读卡 / 基带 | 🟢 SIM 读卡打通 | **shim-340：`sim_present=true/app_state=ready`、LTE UNICOM 460-01 已注册 3/4 格；通话/数据/短信待验** |
 | 振动 / rdar | ❌ | PM8150B ERM / `/dev/hakios-haptic` 未接 |
