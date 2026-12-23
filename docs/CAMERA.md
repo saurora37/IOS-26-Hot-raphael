@@ -1,8 +1,23 @@
-# 摄像头：IMX586 常驻后摄会话 + iOS 26 CMCapture 预览
+# 摄像头：IMX586 后摄 + S5K3T2 前摄会话与 iOS 26 CMCapture 预览
 
-Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW，CSI0 / IFE0 / SMMU）已打通内核 RAW10 常驻会话，并完成 iOS 26.5.2 CMCapture 用户态适配；**2026-12-22 实机验证 Camera.app 后置预览连续 180s 稳定出帧**（见下）。拍照快门/JPEG 落盘、前摄 / 长焦 / 超广角 / 对焦尚待接通。
+Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW，CSI0 / IFE0 / SMMU）已打通内核 RAW10 常驻会话，并完成 iOS 26.5.2 CMCapture 用户态适配；**2026-12-22 实机验证 Camera.app 后置预览连续 180s 稳定出帧**。前摄 Samsung S5K3T2（CAMF，升降电机 DRV8846）也已完成设备层、front-as-back 与预览链路，**2026-12-24 凌晨实机验证 Camera.app 前摄预览图完整建立并持续出帧（`shim-342ac`）**。拍照快门/JPEG 落盘、长焦 / 超广角 / 对焦与 fps 优化尚待继续。
 
-## 最新进展（2026-12-22）：Camera.app 后置预览稳定出帧 ✅
+## 最新进展（2026-12-24）：Camera.app 前摄预览图完整打通 + 持续出帧（`shim-342ac`）✅
+
+- **镜像 / 库**：`shim-342ac-audiopatch.img`（87,539,712 B，md5 `56cd946e7d6a09b7790ae28afac809fd`，打包脚本 `mk342ac_camera.py`，overlay 55 文件）；`libhakios.media.dylib`（182,128 B，md5 `e6b7385fb2114ea9e059dc8b1d4168d6`）由 `camera-userland-111`（193,536 B）二进制 patch + `rcodesign 0.29.0` ad-hoc 重签：文件 `0x7ac8` 的 `b.ne #0x7af8`（`81 01 00 54`）改为 NOP（`1f 20 03 d5`），让 `audio_source_start` 任意失败都清 `*error` 并返回 YES。
+- **实机日志（`D:\hktmp\fetched\private_var_tmp_hakios_media.log`，250,228 B；`private_var_local_mtl2.log` 4,005 B）**：
+  - `probe metalDevice cls=FigMetalContext -> CMMTLDevice`、`probe MTLCreateSystemDefaultDevice -> NativeBridgeMetalDevice (matched=1)`；`MTL2[58 cameracaptured]: device Turnip Adreno (TM) 640`
+  - `probe previewInit ... name=Front Camera Preview Sink Pipeline`、`dev=2`；所有 `connect` 输出非零（`BWPixelTransferNode` / `BWPreviewStitcherNode` / `BWImageQueueSinkNode` 等），全日志 `out=0x0` 计数 **0**
+  - `BWAudioSourceNode errcode=0 (0x0)`；`graph commit ok=1` / `graph start ok=1`；`graph stop` 计数 **0**；`firstFrame timedOut=0`
+  - 持续出帧约 2 分钟：末条 `frame timing: sequence=759 ... outputs=211.68 total=215.44 ms graph=1 delivered=721`；`output rate callbacks=600 elapsed=121007.71 ms fps=4.95`；无 `CRASH cameracaptured` / sflassert；`stream: stop` 仅启动前 `0/0/36 frames` 过渡
+- **修复链（342z → 342aa → 342ac）**：
+  1. **342z（`camera-userland-109`，`fix_351` preview lookup fallback）**：`previewSinkPipelineWithSourceID:sourceDeviceType:` 找不到时回退到 `last_added_preview`，`graph=1` 出帧 631、burst 5.9–11.9 fps；但 `FigCapturePreviewSinkPipeline` 字段 `q[0x28..0xf8]` / `_videoThumbnailSinkOutput(+0xb8)` 全零，仍有 `connect out=0x0(nil)->BWPixelTransferNode`。
+  2. **342aa（`camera-userland-111` + `mtl2-clients` 允许 cameracaptured）**：反汇编定位 `_buildVideoPreviewSinkPipeline` 因 `metalDevice`/command queue 为 nil 提前断言返回 0；根因是 `/private/var/local/mtl2-clients` 旧值 `*\n-cameracaptured\n-PosterBoard\n` 把相机排除在 HotMetal2 外。改为 `*\n-PosterBoard\n` 后 Metal/Turnip 就绪、pipeline 连接全部建立、`out=0x0`=0、`firstFrame timedOut=0`；但每约 1s 被 `BWAudioSourceNode start errcode=561145203 (0x21726573)` 打停（`graph stop` 20 次，burst 内 9–12fps、整体 ~2.5fps）。
+  3. **342ac（吞掉音频源启动失败）**：`audio_source_start` hook 由只吞 `ERROR_NO_SUCH_THING` (`'nope'`) 改为吞任意 start 失败（清 error 返回 YES）。源码补丁 `phone/camera/fix_353.py` + `build.sh` 已推 `saurora37/IOS-26-Hot` 分支 `ci/sb16`（commit `56637ec1`）；因 GitHub macOS runner 连续 15min 未分配（run 113/114 超时，workflow 改 `macos-15` commit `5af08ba9` 仍排队），先用上述离线二进制 patch + 重签实机验证。
+- **前摄设备层历史（0352–0355 / shim-333 / shim-339d–g）**：S5K3T2 上电/升降电机 DRV8846 打通（shim-333 16/16 轮 `motor-up/down/restore=1`）；Camera.app 偏好 `CaptureDevice=1` 触发 SpringBoard SIG5，改走 front-as-back marker（`/redwood/fw/raphael-camera-front-as-back`）；339f `_Block_copy` trampoline 栈槽修复后无 `cameracaptured` SIGBUS。
+- **仍待做**：预览 fps 约 5 优化（每帧 outputs ~212–239ms）；`adjustEvmPyramidColor` compute pipeline 被 Turnip `Imageblocks NotImplemented` 拒绝但不阻断预览；拍照快门（StillImage→JPEG/HEIC 落盘）、相机 UI 目视/长稳、前摄色彩 tuning `camera-s5k3t2.isp` 注入；等 runner 恢复后重跑 `camera-userland` 验证 `fix_353` 源码构建。
+
+## 历史进展（2026-12-22）：Camera.app 后置预览稳定出帧 ✅
 
 - **镜像 / 库**：`shim-325-cleanlog-auto180.img`（84,901,888 B，md5 `b30bcd24894e7d0fa8ecb81ea3a8c890`）；`libhakios.media.dylib` 来自 `camera-userland-71`（177,856 B，md5 `4987b63214990ddbe4c27a21727a751a`，CI run 71 / release `camera-userland-71`）。
 - **实机日志**：clean boot `/private/var/tmp/hakios_media.log` 3154 行（overlay `.sweet-rm` 每次 boot 清空旧日志），全程 0 次 `Terminating app`、无 `Output can't be nil`。
@@ -46,6 +61,6 @@ Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW�
 ## 仍待做
 
 - 实测 Camera.app 拍照快门（StillImage→JPEG/HEIC 落盘）；注意不要再启用无预览 CLI 会话（会触发 `Output can't be nil`）。
-- 优化预览 fps（5.9–9.7 → 目标 15–30 fps）。
+- 优化预览 fps（后摄 5.9–9.7、前摄约 5 → 目标 15–30 fps）。
 - 若需支持第三方/无预览相机 App，修 `FigCaptureVideoThumbnailSinkPipeline` 对 nil `videoSourceOutput` 的处理。
-- 前摄 S5K3T2、长焦 OV8856、超广角 S5K3L6、对焦/曝光闭环与色彩验收。
+- 前摄色彩 tuning（`camera-s5k3t2.isp` 注入）、长焦 OV8856、超广角 S5K3L6、对焦/曝光闭环与色彩验收；前摄预览链路已通（见上 `shim-342ac`）。
