@@ -86,6 +86,7 @@
 | `docs/RADIO.md` | 蓝牙真实 BD_ADDR/NVM 优化（shim-340）与 SIM 读卡/MCFG/`cellulard` 修复实机证据 |
 | `docs/BRINGUP.md` | 显示/触摸 bring-up 顺序、黑名单与调试手法 |
 | `patches/bt-raphael-021aa43.patch` | `ci/bt-raphael` 蓝牙 NVM/BD_ADDR 修改 + 专用 CI |
+| `patches/camera-fix_353.py` | 摄像头 `audio_source_start` 吞掉任意失败（0x21726573 不再打断前摄预览图）；同内容在上游 `ci/sb16` `phone/camera/fix_353.py` |
 | `patches/cellular-d2de41c.patch` | `ci/cellular` `qmicli --wait` 修改 + 蜂窝用户态 CI |
 | `patches/0110-bo-finish-clears-under-lock.patch` | Turnip `tu_knl_darwin.cc` BO-finish 持锁清 BO 修复 |
 | `patches/0342-audio-ts1024.patch` / `.b64` | 破音修复补丁（`phone/audio/audio_plugin.c`） |
