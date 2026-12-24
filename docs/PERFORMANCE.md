@@ -1,6 +1,8 @@
 # 系统进程与流畅性优化（342aj → 342an，2026-12-24）
 
 ## 结论
+> **⚠️ 2026-12-25 方向修正**：用户明确否决“让硬件无法驱动”的进程优化。342an 清空 `com.apple.cameracaptured.plist` 的 `MachServices` 导致相机服务全程不启动，**不得作为交付底图或后续方向**。进程优化必须在保留全部硬件服务（相机 `cameracaptured` 的 MachServices、蓝牙、WiFi、GNSS、蜂窝、震动）可驱动的前提下进行，只精简非硬件后台任务。
+
 
 `shim-342an-perfopt4.img`（85,471,232 B，81.51 MiB，md5 `dc17cd1c28c18a2fd6d544309abfadea`，构建脚本 `mk342an_perfopt4.py`，基于相机实测底图 `shim-342ac-audiopatch.img` 合并 342ai radio/BT/GPU/haptic 内容）实机运行 366s（31 次 `ps aux` 快照）：
 
@@ -40,3 +42,10 @@
 - 运行/取数：`D:\hktmp\run_342an.py`（366s 自动回 fastboot 后 boot TWRP）、`D:\hktmp\fetch_342an.py`。
 - 日志：`D:\hktmp\fetched\342an_perfps.log`、`342an_launchd.log`、`342an_hapticprobe.log`、`342an_cellprobe.log`、`342an_wland.log`、`342an_btbridge.log`、`342an_btvirt.log`、`342an_mtl2.log`；对照 342ak/342al/342am 同名文件。
 - 设备：`2b9a8d7e`（raphael），实机验证后停在 TWRP（adb 默认 5037）。
+
+## 硬件可驱动的进程优化准则（2026-12-25 起）
+
+- **保留**：`com.apple.cameracaptured.plist` 的 `MachServices`/按需拉起；`com.apple.bluetoothd`、`btbridge`、`wland`、`gnssd`、`cellulard`、`cellprobe`、`SpringBoard` 的启动与优先级；相机相关 `mediaserverd/cameracaptured` 的媒体日志。
+- **可继续精简**：`POP_LABELS` 中纯后台分析/遥测/Siri/Health/资产更新类 LaunchDaemon（但不要删 `com.apple.uarpd`/`accessoryupdaterd` 如果蓝牙固件需要，蓝牙已跑通则保留现状）；保留 `.sweet-rm` 只清理临时日志，不清 `IconsCache`/`m2v-cache`；`akd/securityd/trustd Nice=10` 可保留。
+- **不要做**：`cameracaptured` `MachServices={}` / `RunAtLoad=False` 且无按需 MachService；给 `btbridge/wland/gnssd` 设 `Nice=10`（可能拖慢硬件轮询）；`bluetoothd ThrottleInterval=900`（HCI 重启后要等 15 分钟，建议 ≤60s）。
+- 复测指标：在相机、SIM、蓝牙、WiFi、触控/震动均可用的基线上，仅统计剩余后台 job 的 CPU/进程数，不再以牺牲硬件启动换取 53% CPU。
