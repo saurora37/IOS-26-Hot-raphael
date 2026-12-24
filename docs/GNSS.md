@@ -31,7 +31,8 @@ STATUS tx_err=0 rx_bad=0 loc=0:0x4b active=1 eng=1 fix=0
    - `NMEA GGA quality=1 sats=07`：定位质量变化时打印；
    - `NMEA GSA fix=3 (1=none 2=2D 3=3D)`：fix 状态变化时打印。
 3. **零卫星有限自恢复**：当 `stage2_active` 且 QMI 持续报告 `visible=0 tracking=0` 满 45 s 时，发一次 `STOP -> 1.5 s -> START`，最多 2 次；两次后仍为 0 只打印一次 RF/天线诊断告警并保持引擎运行，不再无限重启。看到任意卫星后计数器清零。
-4. **STATUS 扩展**：新增 `gsv_max gga gsa restarts nmea_ok`，一眼区分 QMI SV 与 NMEA GSV。
+4. **STATUS 扩展**：新增 `nmea_types gsv_max gga gsa restarts nmea_ok nmea_bad`，一眼区分 QMI SV 与 NMEA GSV；`nmea_types` 应回显 `0x24071f`（全量掩码），`nmea_bad` 为校验失败计数。
+5. **相机+radio 合并镜像自动注入新 gnssd**：`tools/mk_camera_radio_merge.py` 现在从 `D:\hktmp\cellular_out\gnssd` 覆盖 `private/var/local/bin/gnssd`，并检查二进制里是否含 `NMEA GSV talker` 诊断标记；没有新构建产物会直接拒绝打包，避免相机镜像继续带只开 GGA 的旧版。
 
 ## 实机复测判据
 
@@ -46,6 +47,7 @@ grep '\[gnssd\]' /var/log/...   # 按现有取 log 方式
 | 日志表现 | 结论 / 下一步 |
 |---|---|
 | `NMEA GSV ... sats > 0`，但 `SV visible=0` | 天线/RF 有信号，问题在 QMI `SV_INFO` 事件订阅或解析，转查 QMI 事件 mask/TLV |
+| `nmea_ok=0` 且 `nmea_bad` 持续增长 | QMI NMEA 指示已到但校验失败：查 `rw_gps_parse_nmea_ind`/ring 长度截断，而不是射频 |
 | `NMEA GSV ... sats=0`、`GSA fix=1` 持续，且 `restarts=2` 后告警 | 射频侧未收到卫星：重点查后盖/主板 GNSS 天线小同轴连接、天线/LNA 供电，或与 Android 同位置对比（刷回 Android 用 GPSTest 看可见星数） |
 | `GGA quality=1` / `GSA fix=3` / `FIX #1` | 问题只是之前室内无信号，链路已正常；继续看系统位置服务（`CLSimulationManager` 注入 `sim_push` 计数） |
 

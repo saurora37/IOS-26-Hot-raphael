@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Merge the 340/342ai radio/BT/SIM overlay into a 345g+ camera image.
 
-Usage (Windows, from D:\\hktmp with overlay_pack.py):
-    python D:\\hackios\\mk_camera_radio_merge.py ^
-        D:\\hktmp\\k299\\shim-346a-camera-v51.img ^
-        D:\\hktmp\\k299\\shim-346b-camera-sim.img
+Usage (Windows, from D:\hktmp with overlay_pack.py):
+    python D:\hackios\mk_camera_radio_merge.py ^
+        D:\hktmp\k299\shim-346a-camera-v51.img ^
+        D:\hktmp\k299\shim-346b-camera-sim.img
 
 The source camera image's sweet-overlay is preserved as-is (camera, GPU allowlist,
 SpringBoard, wland/gnssd, haptic, etc.); only radio/BT/SIM files and two launchd
@@ -53,6 +53,14 @@ put('private/var/local/bin/btbridge', open(os.path.join(BT_DIR, 'btbridge'), 'rb
 put('usr/local/lib/libbtvirt.dylib', open(os.path.join(BT_DIR, 'libbtvirt.dylib'), 'rb').read(), 0o755)
 put('private/var/local/bin/cellulard', open(os.path.join(CELL_DIR, 'cellulard'), 'rb').read(), 0o755)
 put('private/var/local/bin/qmicli', open(os.path.join(CELL_DIR, 'qmicli'), 'rb').read(), 0o755)
+# New gnssd: full-NMEA diagnostics + zero-SV recovery. Refuse to pack an old binary.
+gnssd_path = os.path.join(CELL_DIR, 'gnssd')
+gnssd_data = open(gnssd_path, 'rb').read()
+if b'NMEA GSV talker' not in gnssd_data:
+    sys.exit('REFUSING: %s is the old gnssd (missing NMEA GSV diagnostic marker). '
+             'Download the ci/sb16 cellular-userland artifact first.' % gnssd_path)
+put('private/var/local/bin/gnssd', gnssd_data, 0o755)
+print('gnssd injected', len(gnssd_data), 'bytes (full-NMEA build)')
 for fn in ['crbtfw21.tlv', 'crnv21.bin', 'crnv21.b44', 'crnv21.b46', 'crnv21.b47', 'crnv21.b55', 'crnv21.b71']:
     put('private/var/local/bt/' + fn, open(os.path.join(FW_BT, fn), 'rb').read(), 0o644)
 put('private/var/local/bt/bdaddr', (BT_MAC_TXT + '\n').encode(), 0o644)
@@ -143,11 +151,13 @@ ov2 = [x[2] for x in ch.props if x[0] == 'sweet-overlay'][0]
 tf2 = tarfile.open(fileobj=io.BytesIO(ov2))
 names = set(tf2.getnames())
 for need in ['private/var/local/bin/cellulard', 'private/var/local/bin/qmicli',
-             'private/var/local/bin/btbridge', 'usr/local/lib/libbtvirt.dylib',
+             'private/var/local/bin/gnssd', 'private/var/local/bin/btbridge',
+             'usr/local/lib/libbtvirt.dylib',
              'private/var/local/fw/modem/modem_pr/mcfg/configs/mcfg_hw/mbn_hw.dig',
              'private/var/local/fw/modem/modem_pr/mcfg/configs/mcfg_sw/mbn_sw.dig',
              'private/var/local/bt/crbtfw21.tlv', 'private/var/local/bt/bdaddr']:
     assert need in names, need
+assert b'NMEA GSV talker' in tf2.extractfile('private/var/local/bin/gnssd').read(), 'old gnssd in image'
 pl2 = plistlib.loads(tf2.extractfile(pl_key).read())
 jobs2 = pl2.get('LaunchDaemons') or pl2
 cc = jobs2.get('/System/Library/LaunchDaemons/com.apple.cameracaptured.plist')
