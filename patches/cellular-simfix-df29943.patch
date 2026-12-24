@@ -1,0 +1,171 @@
+From df2994376ca0f097aace024f5bc80d1956fbbc30 Mon Sep 17 00:00:00 2001
+From: Seia <seia@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:49:04 +0800
+Subject: [PATCH] cellular: harden UIM state/provisioning and SIM UI requests
+
+---
+ .github/workflows/cellcheck.yml |  3 ++-
+ phone/cellular/cellulard.m      | 25 +++++++++++++++++++++++--
+ phone/cellular/qmi_cellular.c   | 23 ++++++++++++++++-------
+ phone/cellular/qmi_cellular.h   |  1 +
+ 4 files changed, 42 insertions(+), 10 deletions(-)
+
+diff --git a/.github/workflows/cellcheck.yml b/.github/workflows/cellcheck.yml
+index 8dd5132..40578f8 100644
+--- a/.github/workflows/cellcheck.yml
++++ b/.github/workflows/cellcheck.yml
+@@ -4,6 +4,7 @@ on:
+   push:
+     paths:
+       - '.github/workflows/cellcheck.yml'
++      - 'phone/cellular/**'
+ permissions:
+   contents: read
+ jobs:
+@@ -22,7 +23,7 @@ jobs:
+         if: success()
+         uses: actions/upload-artifact@v4
+         with:
+-          name: cellular-341
++          name: cellular-342-simfix
+           path: |
+             phone/cellular/out/gnssd
+             phone/cellular/out/cellulard
+diff --git a/phone/cellular/cellulard.m b/phone/cellular/cellulard.m
+index 3387e76..07c9574 100644
+--- a/phone/cellular/cellulard.m
++++ b/phone/cellular/cellulard.m
+@@ -578,7 +578,13 @@ static id build_slot1_context(const struct cellular_state *st)
+ 	Class cls = NSClassFromString(@"CTXPCServiceSubscriptionContext");
+ 	if (!cls)
+ 		return nil;
+-	id ctx = [[cls alloc] init];
++	id ctx = nil;
++	/* iOS 26 exposes -initWithUUID:andSlot:; KVC direct ivar writes on the
++	 * readonly slotID/uuid properties are fragile across releases. */
++	if ([cls instancesRespondToSelector:@selector(initWithUUID:andSlot:)])
++		ctx = [(id)[cls alloc] initWithUUID:slot1_uuid() andSlot:1];
++	else
++		ctx = [[cls alloc] init];
+ 	BOOL good = st->sim_present && (strcmp(st->sim_state, "present") == 0);
+ 	ct_set(ctx, @"slotID", @(1));
+ 	ct_set(ctx, @"uuid", slot1_uuid());
+@@ -1775,12 +1781,27 @@ static id resolve_carrier_bundle_val(const struct cellular_state *st, id keyHier
+ 		} else if ([cname isEqualToString:@"CTXPCFirmwareUpdateInfoRequest"]) {
+ 			Class rcls = NSClassFromString(@"CTXPCFirmwareUpdateInfoResponse");
+ 			resp = rcls ? [(HotCTFwInfoResp *)[rcls alloc] initWithFimwareUpdateInfo:@{}] : nil;
++		} else if ([cname isEqualToString:@"CTXPCGetSimDeactivationInfoRequest"]) {
++			Class icls = NSClassFromString(@"CTSimDeactivationInfo");
++			id info = icls ? [[icls alloc] init] : nil;
++			if (info) {
++				ct_set(info, @"events", [NSMutableArray array]);
++				if (st.mcc[0] && st.mnc[0]) {
++					NSString *plmn = [NSString stringWithFormat:@"%s%s", st.mcc, st.mnc];
++					ct_set(info, @"homePlmn", plmn);
++				}
++			}
++			Class rcls = NSClassFromString(@"CTXPCGetSimDeactivationInfoResponse");
++			resp = (rcls && info) ? [(HotCTInfoResp *)[rcls alloc] initWithInfo:info] : nil;
+ 		} else if ([cname isEqualToString:@"CTXPCSetDefaultDataRequest"] ||
+ 			   [cname isEqualToString:@"CTXPCSetDefaultVoiceRequest"] ||
+ 			   [cname isEqualToString:@"CTXPCSetRatSelectionRequest"] ||
+ 			   [cname isEqualToString:@"CTXPCSetRatSelectionMaskRequest"] ||
+ 			   [cname isEqualToString:@"CTXPCSetMaxDataRateRequest"] ||
+-			   [cname isEqualToString:@"CTXPCSaveCellularSettingsRequest"]) {
++			   [cname isEqualToString:@"CTXPCSaveCellularSettingsRequest"] ||
++			   [cname isEqualToString:@"CTXPCSelectNetworkRequest"] ||
++			   [cname isEqualToString:@"CTXPCSetSimLabelRequest"] ||
++			   [cname isEqualToString:@"CTXPCAllowSimLockRequest"]) {
+ 			Class rcls = NSClassFromString(@"CTXPCResponseMessage");
+ 			resp = rcls ? [[rcls alloc] init] : nil;
+ 		}
+diff --git a/phone/cellular/qmi_cellular.c b/phone/cellular/qmi_cellular.c
+index 475e93f..fca5557 100644
+--- a/phone/cellular/qmi_cellular.c
++++ b/phone/cellular/qmi_cellular.c
+@@ -167,6 +167,7 @@ void qmi_close(struct qmi_ctx *ctx)
+ 	ctx->rx_len = 0;
+ 	ctx->ind_reg_mask = 0;
+ 	ctx->provision_attempted = false;
++	ctx->provision_next_ms = 0;
+ 	ctx->imei_checked = false;
+ 	ctx->nas_pref_configured = false;
+ 	ctx->nas_auto_reg_attempted = false;
+@@ -238,6 +239,7 @@ static void record_server(struct qmi_ctx *ctx, const struct hot_qrtr_msg *m)
+ 				} else if (svc == QMI_SVC_UIM) {
+ 					ctx->ind_reg_mask &= ~QMI_IND_MASK_UIM;
+ 					ctx->provision_attempted = false;
++					ctx->provision_next_ms = 0;
+ 				} else if (svc == QMI_SVC_NAS) {
+ 					ctx->ind_reg_mask &= ~QMI_IND_MASK_NAS;
+ 					ctx->nas_pref_configured = false;
+@@ -757,9 +759,9 @@ static void parse_uim_card_status(struct qmi_ctx *ctx, struct cellular_state *st
+ 				snprintf(st->app_state, sizeof(st->app_state), "ready");
+ 				snprintf(st->sim_state, sizeof(st->sim_state), "present");
+ 				break;
+-			case 5:
+-				snprintf(st->app_state, sizeof(st->app_state), "subscription_ready");
+-				snprintf(st->sim_state, sizeof(st->sim_state), "present");
++			case 5: /* QMI_UIM_CARD_APPLICATION_STATE_PIN1_BLOCKED */
++				snprintf(st->app_state, sizeof(st->app_state), "pin1_blocked");
++				snprintf(st->sim_state, sizeof(st->sim_state), "pin_locked");
+ 				break;
+ 			case 6:
+ 				snprintf(st->app_state, sizeof(st->app_state), "illegal");
+@@ -1830,10 +1832,11 @@ int qmi_poll_all(struct qmi_ctx *ctx, struct cellular_state *st, bool include_st
+ 		}
+ 		/* Auto-bind Primary GW Provisioning Session on dual-SIM MPSS if SIM is unlocked & unprovisioned */
+ 		if (st->sim_present && !st->gw_provisioned && !ctx->provision_attempted &&
+-		    slot_idx >= 0 && aid_len > 0 &&
+-		    strcmp(st->app_state, "pin1_req") != 0 &&
+-		    strcmp(st->app_state, "puk1_req") != 0) {
+-			ctx->provision_attempted = true;
++		    slot_idx >= 0 && aid_len > 0 && aid_len <= 32 &&
++		    (strcmp(st->app_state, "ready") == 0 ||
++		     strcmp(st->app_state, "subscription_ready") == 0 ||
++		     strcmp(st->app_state, "detected") == 0) &&
++		    (ctx->provision_next_ms == 0 || mono_ms() >= ctx->provision_next_ms)) {
+ 			uint8_t preq[64], prsp[128];
+ 			size_t preq_len = 0, prsp_len = 0;
+ 			uint8_t sc[2] = { 0x00, 0x01 }; /* PRI_GW_PROV, activate=1 */
+@@ -1846,6 +1849,8 @@ int qmi_poll_all(struct qmi_ctx *ctx, struct cellular_state *st, bool include_st
+ 			if (qmi_request(ctx, QMI_SVC_UIM, QMI_UIM_CHANGE_PROVISIONING_SESSION,
+ 					preq, preq_len, prsp, sizeof(prsp), &prsp_len, 2000) == 0 &&
+ 			    qmi_check_result(prsp, prsp_len, NULL) == 0) {
++				ctx->provision_attempted = true;
++				ctx->provision_next_ms = 0;
+ 				st->gw_provisioned = true;
+ 				/* Re-query card status after provisioning */
+ 				if (qmi_request(ctx, QMI_SVC_UIM, QMI_UIM_GET_CARD_STATUS,
+@@ -1856,6 +1861,9 @@ int qmi_poll_all(struct qmi_ctx *ctx, struct cellular_state *st, bool include_st
+ 					if (cv && cl > 0)
+ 						parse_uim_card_status(ctx, st, cv, cl, aid, &aid_len, &slot_idx, &app_type);
+ 				}
++			} else {
++				/* Keep polling but back off 5s before retrying a failed provisioning bind. */
++				ctx->provision_next_ms = mono_ms() + 5000;
+ 			}
+ 		}
+ 		if (st->sim_present && (include_static || !st->spn_name[0]))
+@@ -1920,6 +1928,7 @@ bool qmi_apply_indication(struct qmi_ctx *ctx, struct cellular_state *st,
+ 				st->home_name[0] = '\0';
+ 				st->plmn_name[0] = '\0';
+ 				ctx->provision_attempted = false;
++				ctx->provision_next_ms = 0;
+ 			}
+ 			changed = true;
+ 		}
+diff --git a/phone/cellular/qmi_cellular.h b/phone/cellular/qmi_cellular.h
+index f67e212..96e5abb 100644
+--- a/phone/cellular/qmi_cellular.h
++++ b/phone/cellular/qmi_cellular.h
+@@ -246,6 +246,7 @@ struct qmi_ctx {
+ 	struct qmi_voice_call voice_calls[QMI_MAX_VOICE_CALLS];
+ 	size_t               voice_call_count;
+ 	bool                 provision_attempted;
++	uint64_t             provision_next_ms; /* retry backoff for failed PRI_GW_PROV bind */
+ 	bool                 imei_checked;
+ 	bool                 nas_pref_configured;
+ 	bool                 nas_auto_reg_attempted;
+-- 
+2.34.1
