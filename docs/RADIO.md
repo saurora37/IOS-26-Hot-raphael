@@ -65,3 +65,20 @@ state: imei=1 sim=yes(slot 2,ready) mode=online(0,off=0x0000,hw=0)
 - base 镜像中 `02PIXEM` 出现 2 次：只替换紧跟 `address-bluetooth0\0` 后的 ADT `/chosen` 那一处，另一处在 ramdisk 数据区，不能全局替换。
 - 只注 `modem.mdt`/NV 不够；必须注完整 `modem_pr/**`（194 文件 8.37 MB）modem 才会 online。
 - TWRP 下 adb 端口可能漂移：默认 5037 为空时先 `adb kill-server`，再试 `adb -P 5039 devices`。
+
+## 4. 2026-12-25：当前相机测试镜像无 SIM 的根因
+
+- `shim-345g-camera-v31.img` 以及后续 `345w/345x/345y/345z/346a` 都继承自 `shim-339t-front0355-frontasback-touch0-sbopenv9.img`（前摄预览图），**日期早于 340 的 SIM/MCFG/cellulard 改动**。
+- 相机镜像的 overlay 只覆盖了相机/GPU/media/SpringBoard/wland/gnssd 等文件，**没有** `private/var/local/bin/cellulard`、`qmicli`、`private/var/local/fw/modem/modem_pr/**`，也没有 launchd 的 `org.iosonpixel.cellulard` / `org.iosonpixel.cellprobe`。因此 QMI 层从未启动，`/private/var/local/cellulard.log` 与 `cellprobe.log` 不存在，表现就是 SIM 卡读不到；这不是 340 的 QMI 修复失效。
+- 修复路线：下一个相机镜像须把 342ai/342ad 的 radio 部分合入相机底图，至少包含：
+  - `/private/var/local/bin/{cellulard,qmicli}`；
+  - `/private/var/local/fw/modem/modem_pr/**`（342ad 实测保留 `mcfg_hw` 全部 + `mcfg_sw` 根文件 + `generic/china/**` 的 43 个文件即可让 UNICOM 注册；若体积允许可注 stock 全量 194 文件）；
+  - launchd 的 `org.iosonpixel.cellulard`（MachServices 两条 CoreTelephony XPC）与 `org.iosonpixel.cellprobe`；
+  - 验证：`cellulard.log` 出现两条 XPC 监听、`sim=yes(slot 2,ready)`、`reg=registered rat=lte plmn=460-01`；`cellprobe.log` JSON `sim_present:true,gw_provisioned:true`。
+- 同时不得采用 342an 的 `cameracaptured` MachServices 清空方案（相机服务会被系统禁用）；相机底图保留 342ac/342ai 的 `com.apple.cameracaptured.plist`。
+
+## 5. 2026-12-25 源码补强（`ci/cellular`）
+
+- `qmi_cellular.c`：修正 QMI UIM `application_state=5` 被误标为 `subscription_ready` 的问题，按 libqmi 枚举改为 `pin1_blocked`（`sim_state=pin_locked`）；自动 `CHANGE_PROVISIONING_SESSION` 绑定失败后改为 5s 退避重试，不再因一次超时永久放弃；仅 `ready/detected` 状态尝试绑定。
+- `cellulard.m`：`CTXPCServiceSubscriptionContext` 优先走 iOS 26 的 `-initWithUUID:andSlot:` 构造（避免直接 KVC 写只读 `slotID/uuid`）；补 `CTXPCGetSimDeactivationInfoRequest`、`CTXPCSelectNetworkRequest`、`CTXPCSetSimLabelRequest`、`CTXPCAllowSimLockRequest` 响应，避免 UI 正常请求被 `ENOTSUP` 拒绝。
+- 尚未实机验证；下次上机重点看 `cellulard.log` 里是否出现 `unhandled CTXPCRequestMessage:` / `unhandled XPC selector:`，以及设置页 SIM 信息显示。
