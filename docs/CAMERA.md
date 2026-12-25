@@ -64,3 +64,16 @@ Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW�
 - 优化预览 fps（后摄 5.9–9.7、前摄约 5 → 目标 15–30 fps）。
 - 若需支持第三方/无预览相机 App，修 `FigCaptureVideoThumbnailSinkPipeline` 对 nil `videoSourceOutput` 的处理。
 - 前摄色彩 tuning（`camera-s5k3t2.isp` 注入）、长焦 OV8856、超广角 S5K3L6、对焦/曝光闭环与色彩验收；前摄预览链路已通（见上 `shim-342ac`）。
+
+---
+
+## 2026-12-25 深夜：Camera.app 端到端自动拍照打通（shim-347f / sbopen v49）✅
+
+- **结果**：Camera.app 自动拉起并保持 `UIApplicationStateActive`（`APPSTATE state=0`、`UIWindowScene act=0`、`preview_hidden=0`、`snapshot=0`）；t40/t90/t134 三次快门 + t68/t112 两次前后摄切换均执行；StillImage 链编码 HEIC 并落盘 + Photos 入库。
+- **镜像/源码**：`shim-347f-camera-v49.img`（87,699,456 B，md5 `1886710c80afe509f9732784604bb70f`，`camera-userland-184`，libsbopen md5 `ae9e0524050bf1ac0699576fc011422a`），源码 `phone/camera/sbopen_v49.m`（`saurora37/IOS-26-Hot` 分支 `ci/sb16` commit `159fc94`）。
+- **激活关键（v49）**：每轮 keepalive 调 `SBBacklightController -preventIdleSleep` 并调 `SBIdleTimerGlobalCoordinator -acquireIdleTimerDisableAssertionForReason:` 持有 `BSSimpleAssertion`（日志 `SBIDLE acquire assertion=... cls=BSSimpleAssertion`、`idleDisabled=1`）。v48 只点亮屏幕、不持 idle assertion 时 Camera 仍是 `state=1 (Inactive)`。
+- **照片**：DCIM 新增 `IMG_0006/0007/0008.HEIC`（1,217,814 / 5,739,546 / 1,221,588 B，解码 3024×4032，EXIF `iPhone 11 Pro`，DateTime 11:22:06/11:22:55/11:23:39）；`Photos.sqlite` `ZASSET Z_PK=6/7/8` 已注册。
+- **画面**：#2 Front `IMG_0007` 为正常室内实景（RGB 均值 78/65/76、std 46/42/47、范围 0–255）；#1/#3 Back `IMG_0006/0008` 全黑是手机平放桌面、IMX586 被遮住（同期 `Raphael AE ... mean=0.55 bright=8.00`），不是编码/传感器链路故障。
+- **编码链日志**：`fix_369 inputForStill #1 Back / #2 Front / #3 Back` stream 均非 nil；`a photograph of 4032x3024 encoded in 2542/3594/2823 ms`；`fix_364 encoder delegate finish #3 ... err=(nil)`。`fix_368` 的 fallback 日志来自其它调用者枚举其它端口；#2 实际匹配 `PortTypeFront`。
+- **前后摄预览/切换**：IMX586 1003 帧（14.77 fps）→ S5K3T2 606 帧（14.63 fps）→ IMX586 600+ 帧（14.54 fps），无 CRASH。
+- **仍待**：后摄朝上补拍实景确认；Camera.app 桌面/搜索图标缺失；前摄 `camera-s5k3t2.isp` tuning。

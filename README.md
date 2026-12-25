@@ -8,7 +8,17 @@
 
 
 
-## 最新状态（2026-12-24）
+## 最新状态（2026-12-25）
+
+### ✅ 摄像头：Camera.app 端到端自动拍照打通（`shim-347f-camera-v49`）
+
+- **镜像 / 库**：`D:\hktmp\k311\shim-347f-camera-v49.img`（87,699,456 B，md5 `1886710c80afe509f9732784604bb70f`）；`camera-userland-184`，libsbopen md5 `ae9e0524050bf1ac0699576fc011422a`；源码 `phone/camera/sbopen_v49.m`（`IOS-26-Hot` 分支 `ci/sb16` commit `159fc94`）。
+- **激活修复**：每轮 keepalive 调 `SBBacklightController -preventIdleSleep` + `SBIdleTimerGlobalCoordinator -acquireIdleTimerDisableAssertionForReason:` 持有 `BSSimpleAssertion`（日志 `SBIDLE acquire ... cls=BSSimpleAssertion`、`idleDisabled=1`）。Camera 进程 `APPSTATE t6..t144 state=0 keywin=1`、`SCENE t6 cls=UIWindowScene act=0`、`STATE t6 preview_hidden=0 snapshot=0`；t40/t90/t134 三次 `TAPSHUTTER hit=CAMDynamicShutterControl`，t68/t112 两次 `TAPFLIP`。
+- **照片落盘 / 入库**：DCIM 新增 `IMG_0006/0007/0008.HEIC`（1,217,814 / 5,739,546 / 1,221,588 B，解码 3024×4032，EXIF DateTime 11:22:06/11:22:55/11:23:39）；`Photos.sqlite` 的 `ZASSET` `Z_PK=6/7/8` 已注册，`ZWIDTH/ZHEIGHT=3024/4032`。
+- **内容判定**：#2 Front 的 `IMG_0007` 为正常室内实景（RGB 均值 78/65/76、std 46/42/47、范围 0–255）；#1/#3 Back 全黑系手机平放桌面、后摄镜头被遮住（同期 IMX586 AE `mean=0.55 bright=8.00`），不是链路故障。
+- **编码链**：`fix_369 inputForStill #1 Back / #2 Front / #3 Back` 的 stream 均非 nil；`a photograph of 4032x3024 encoded in 2542/3594/2823 ms`、`fix_364 encoder delegate finish #3 ... err=(nil)`。`fix_368` fallback 日志来自其它调用者枚举其它端口，#2 实际匹配 `PortTypeFront`。
+- **前后摄预览/切换**：IMX586 1003 帧（14.77 fps）→ S5K3T2 606 帧（14.63 fps）→ IMX586 600+ 帧（14.54 fps），`stream: stop` 与 `frames begin` 交替正常，无 CRASH。
+- **仍待**：后摄朝上补拍实景确认；Camera.app 桌面/搜索图标缺失未修；前摄 `camera-s5k3t2.isp` tuning 仍缺。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
 
 ### ✅ 组合镜像 `shim-342ai`：SIM/WiFi/BT + GPU allowlist + 震动 `/dev/hakios-haptic` 实机打通（2026-12-24 凌晨）
 
