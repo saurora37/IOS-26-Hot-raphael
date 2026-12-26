@@ -8,7 +8,14 @@
 
 
 
-## 最新状态（2026-12-25）
+## 最新状态（2026-12-26）
+
+### ✅ 摄像头：预览几何偏移修复（`fix_375`），后摄 / 前摄转正与切换实机通过
+
+- **问题与根因**：预览出现「竖持手机拍到横画面」的偏移。`BWPreviewStitcherNode` 收到的 `_outputTransform` 已经是后摄 `0,90,1126,2500`、前摄 `1,270,1126,2500`，但输出 1126×2500 时把原始 1504×1128 帧未旋转拉伸成 1126×1504 band 贴在画布 y=336..1839，没有应用旋转。修复 `fix_375` 在 `BWNodeOutput emitSampleBuffer:` 出口拦截 `BWPreviewStitcherNode` 输出，原地重采样转正：后摄 `by=1202.7-xo*0.8021333`，前摄（rot=270/flipV=1）`by=300.3+xo*0.8021333`（顺时针 90°+水平镜像），`bx=(yo+0.5)*0.4504-0.5`。
+- **源码 / 库**：`phone/camera/src/inject_media.c`，`saurora37/IOS-26-Hot` 分支 `ci/sb16` commit `df9fd8f`；CI `camera-userland` run 192 → release `camera-userland-192`，`libhakios.media.dylib` 210,080 B md5 `84817e4941b851c83745d671ab8dea16`。
+- **实机结果**：`shim-354-camera-preview-release.img`（87,924,736 B，md5 `cc5f138c6cea9714dfb58924486d34d4`）实机 366s 完成 back→front→back 预览切换：后摄约 14.7–15.2 fps（低光段约 10 fps），前摄约 22–25 fps；`fix_375` 后摄与前摄均输出修复帧；`354_media.log` 0 CRASH / 0 DeviceLost / 0 GPU hang / 0 panic。354 将相机偏好恢复默认后摄（`CAMUserPreferenceCaptureDevice=0`）。
+- **仍待**：Camera.app 桌面/搜索图标缺失（LaunchServices）；前摄 `camera-s5k3t2.isp` tuning；后摄朝上补拍实景确认。详见 [`docs/CAMERA.md`](docs/CAMERA.md)。
 
 ### ✅ 摄像头：Camera.app 端到端自动拍照打通（`shim-347f-camera-v49`）
 

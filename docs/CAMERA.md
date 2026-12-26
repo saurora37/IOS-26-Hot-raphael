@@ -77,3 +77,19 @@ Redmi K20 Pro 尊享版（raphael / SM8150-AC）后置主摄 Sony IMX586（CAMW�
 - **编码链日志**：`fix_369 inputForStill #1 Back / #2 Front / #3 Back` stream 均非 nil；`a photograph of 4032x3024 encoded in 2542/3594/2823 ms`；`fix_364 encoder delegate finish #3 ... err=(nil)`。`fix_368` 的 fallback 日志来自其它调用者枚举其它端口；#2 实际匹配 `PortTypeFront`。
 - **前后摄预览/切换**：IMX586 1003 帧（14.77 fps）→ S5K3T2 606 帧（14.63 fps）→ IMX586 600+ 帧（14.54 fps），无 CRASH。
 - **仍待**：后摄朝上补拍实景确认；Camera.app 桌面/搜索图标缺失；前摄 `camera-s5k3t2.isp` tuning。
+
+
+---
+
+## 2026-12-26：预览几何偏移修复 `fix_375`（后摄 / 前摄转正）✅
+
+- **现象**：Camera.app 预览出现明显偏移，像竖着手机拍的横画面。
+- **根因**：`BWPreviewStitcherNode` 收到原生 pipeline transform（后摄 `0,90,1126,2500`、前摄 `1,270,1126,2500`），但输出 1126×2500 画布时把原始 1504×1128 帧未旋转拉伸成 1126×1504 band 贴在 y=336..1839，其余为黑；像素未按 `_outputTransform` 旋转。
+- **修复**：`phone/camera/src/inject_media.c` 的 `fix_375_stitcher_fixup` 在 `BWNodeOutput emitSampleBuffer:` 出口拦截 `BWPreviewStitcherNode` 输出原地重采样：后摄 `by=1202.7-xo*0.8021333`，前摄（rot=270/flipV=1）`by=300.3+xo*0.8021333`（顺时针 90°+水平镜像），`bx=(yo+0.5)*0.4504-0.5`；Y 3 线程、UV 主线程。注意 `by` 是 band 内行号（0..1503），不要再加减画布偏移 336。
+- **源码/CI**：`saurora37/IOS-26-Hot` 分支 `ci/sb16` commit `df9fd8f`；CI `camera-userland` run 192 → release `camera-userland-192`，`libhakios.media.dylib` 210,080 B md5 `84817e4941b851c83745d671ab8dea16`。
+- **实机验证**：
+  - 352 后摄修复帧对参考 mean abs diff 2.21 / rms 3.93；
+  - 353（临时把相机偏好设为 1 前摄）实机 366s：back→front→back，前摄 1050+ 帧（约 25 fps）、后摄 1620 帧；`fixed_front` 与离线公式随机 5000 点 mean abs diff 0.74/255；
+  - 354 收尾镜像 `shim-354-camera-preview-release.img`（87,924,736 B md5 `cc5f138c6cea9714dfb58924486d34d4`）：实机 366s back（~14.7–15.2 fps，低光段 ~10 fps）→ front（~22–25 fps）→ back，0 CRASH / 0 DeviceLost / 0 GPU hang / 0 panic；恢复 `CAMUserPreferenceCaptureDevice=0`。
+  - 旧记录「`CAMUserPreferenceCaptureDevice=1` 会触发 SpringBoard 崩溃风暴」在 334/337 旧栈出现；当前 sbopen v49 组合下偏好 1 可正常前摄启动。
+- **仍待**：Camera 图标/LaunchServices、前摄 tuning `camera-s5k3t2.isp`、后摄朝上实拍。
