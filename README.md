@@ -4,11 +4,26 @@
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/0342-audio` 承载 raphael 的音频/摄像头/ADSP 用户态 CI 改动）。
 
-本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）**。
+本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）→ 相机 HAL Phase 1（用户态 `raphael_camera_hal` + 薄 FigCapture bridge，实机后摄/前摄预览 + HEIC 拍照打通）**。
 
 
 
-## 最新状态（2026-12-26）
+## 最新状态（2026-12-27）
+
+### ✅ 摄像头：相机 HAL Phase 1 实机打通（`shim-381-camera-hal`）——后摄/前摄预览 + HEIC 拍照
+
+- **架构**：把相机链路从「内核硬编码 + FigCapture 伪装 + 私有节点补丁」推进为 Android 式分层：内核通用 CAM + sensor 描述符 → 用户态 `raphael_camera_hal`（C ABI v1 / 3A / soft ISP / 渲染）→ 薄 `camera_device.c` FigCapture bridge（`fix_hal_bridge.py`）→ `inject_media.c` 仅留虚拟设备注册与兼容 fixup。Phase 1 由 `/redwood/fw/raphael-camera-hal` marker 门控，旧 worker 路径仍可回退；HAL sensor 表当前仍是编译期内置（Phase 2 再迁到运行时 JSON 描述符 + 内核通用 CAM）。
+- **源码 / CI**：`saurora37/IOS-26-Hot` 分支 `ci/sb16` commit `9d92919`（`phone/camera/src/raphael_camera_hal.c`、`include/raphael_camera_hal.h`、`fix_hal_bridge.py`、`config/sensors/{schema.json,imx586.json,s5k3t2.json}`、`tools/check_sensor_descriptors.py`、`docs/camera-hal.md`）。CI `camera-userland` run 202 SUCCESS → release `camera-userland-202`，`libhakios.media.dylib` 244,032 B md5 `a420f5f0cdf5feb27b889e4c7c64a7f1`。本仓同步副本见 [`docs/CAMERA-HAL.md`](docs/CAMERA-HAL.md) 与 [`src/camera/`](src/camera/)。
+- **镜像**：`D:\hktmp\k381\shim-381-camera-hal.img`（75,649,024 B，md5 `5289168d7dbff51d9062004ff2b332a6`，打包脚本 `D:\hktmp\mk381.py`，overlay 137 文件 verify ok）；已刷入 boot 分区。
+- **实机日志**（`D:\hktmp\fetched\private_var_tmp_hakios_media.log`，351,489 B / 3706 行；旧 380 日志另存 `380_media.log`）：
+  - `stream: HAL path active` 5 次、`Raphael delivery enter ... hal=1` 32 次、`the first picture given` 3 次、`the photograph is given ... hal=1` 5 次；`cameracaptured: library loaded` 仅 1 次，无 SIGSEGV/SIGABRT/DeviceLost/崩溃重启循环。
+  - **后摄预览**：`SecondaryScaler: the first picture given (1504x1128 420f)`，`stream: stop (140 frames, 0 pictures given)`，`Raphael output rate: output=SecondaryScaler callbacks=135 elapsed=7253.78 ms fps=18.47`；`fix_375` 后摄 120 帧转正（18.8 fps）。
+  - **前摄预览**：`stream: stop (98 frames, 0 pictures given)`，`callbacks=97 elapsed=3430.31 ms fps=27.99`；`fix_375` 前摄 90 帧转正（28.6 fps）。
+  - **后摄拍照**：`StillImageCaptureNow: 5 frames to give (pre=1 unified=4)` → 5 张 StillImage 帧（4224×3168 420f）→ `a photograph of 4224x3168 encoded in 3845 ms`；`stream: stop (111 frames, 5 pictures given)`。HFS 新增 `/private/var/mobile/Media/DCIM/100APPLE/IMG_0018.HEIC`（721,406 B / 177 blocks，cnid 2334455），解码 3024×4032 HEIF，EXIF `iPhone 11 Pro` / `26.5.2`，画面为笔记本屏幕实景（非黑图/花屏，略虚焦），本地缩略图 `D:\hktmp\fetched\IMG_0018_preview.jpg`。
+- **关键根因修复**：380 的 0 帧是 `fix_hal_bridge.py` 在 `stream_begin` 里把 `cfg.callback_ctx` 设成 `CMBaseObjectRef o`，而 `hal_acquire_buffers` / `hal_on_frame` 把它当 `struct stream *` 解引用，首帧即 SIGSEGV 导致 mediacaptured/mediaserverd 15 轮重启循环；381 改为 `cfg.callback_ctx = s`（`stream_of(o)` 派生存储指针）后一次通过。
+- **残留 / 下一步**：① 清理拍照收尾 `stream: stop` 后 `BWPhotoEncoderNode handleNodeError ... err:-16800 captureID:29` / `encoder controller cancel #3`（照片已编码落盘，属收尾时序）；② 验证 Photos 图库缩略图、连拍与前后摄拍照；③ Phase 2：内核通用 CAM + 运行时 JSON sensor 描述符；④ 前摄 `camera-s5k3t2.isp` tuning、对焦与 fps 优化。详见 [`docs/CAMERA.md`](docs/CAMERA.md) 与 [`docs/CAMERA-HAL.md`](docs/CAMERA-HAL.md)。
+
+## 2026-12-26 状态
 
 ### ✅ 摄像头：预览几何偏移修复（`fix_375`），后摄 / 前摄转正与切换实机通过
 

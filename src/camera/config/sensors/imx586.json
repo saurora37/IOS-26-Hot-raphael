@@ -1,0 +1,87 @@
+{
+  "schema": "raphael-camera-sensor/1",
+  "name": "imx586",
+  "display_name": "Back Wide 48MP (Sony IMX586)",
+  "id": 1,
+  "position": "back_wide",
+  "status": "active",
+  "i2c": {
+    "bus": 0,
+    "address": "0x1a",
+    "address_bits": 7,
+    "reg_addr_bits": 16,
+    "data_bits": 8
+  },
+  "ident": {
+    "reg": "0x0016",
+    "width_bytes": 2,
+    "mask": "0xffff",
+    "value": "0x0586"
+  },
+  "csi": {
+    "phy": 0,
+    "lanes": 4,
+    "data_type": "RAW10",
+    "virtual_channel": 0
+  },
+  "bayer": "RGGB",
+  "bit_depth": 10,
+  "orientation_deg": 0,
+  "mirror": false,
+  "pixel_pitch_um": 0.8,
+  "power": {
+    "sequencer": "raphael-rear-imx586",
+    "rails": [
+      { "name": "ldoa17", "min_mv": 3100, "max_mv": 3100, "mode": 7, "set_mode": true },
+      { "name": "bobc1", "min_mv": 3008, "max_mv": 4000, "mode": 2, "set_mode": true },
+      { "name": "smpa5", "min_mv": 1904, "max_mv": 2040, "mode": 0, "set_mode": false },
+      { "name": "smpc8", "min_mv": 1352, "max_mv": 1352, "mode": 6, "set_mode": true }
+    ],
+    "mclk": {
+      "index": 0,
+      "freq_hz": 19200000,
+      "gpio": 13
+    }
+  },
+  "capabilities": ["ae", "awb", "af", "torch", "flash", "raw10"],
+  "modes": [
+    {
+      "id": 1,
+      "name": "full-4000x3000-raw10",
+      "width": 4000,
+      "height": 3000,
+      "capture_format": "RAW10",
+      "bayer": "RGGB",
+      "bit_depth": 10,
+      "max_fps": 30,
+      "line_ns": null,
+      "frame_lines_min": null,
+      "frame_lines_max": null,
+      "crop": [0, 0, 4000, 3000],
+      "gain": {
+        "unity": 1024,
+        "max": null,
+        "step": 1,
+        "type": "imx_analog_1024"
+      },
+      "exposure": {
+        "max_lines": null,
+        "margin": null
+      },
+      "table": {
+        "format": "raphael-reg-table-v1",
+        "source": "kernel:sweet_camera_imx586_table",
+        "sha256": "51853fd2786133e689fd5f2c2d3da443ae70af915541f938bb7b45182b6dcae8"
+      }
+    }
+  ],
+  "tuning": {
+    "isp": "/redwood/fw/camera-imx586.isp",
+    "format": "camtuning.py"
+  },
+  "actuator": {
+    "type": "lens_af",
+    "driver": "raphael-vcm",
+    "range": [0, 1023]
+  }
+}

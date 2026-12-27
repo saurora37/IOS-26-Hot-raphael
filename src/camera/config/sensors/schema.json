@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/saurora37/IOS-26-Hot-raphael/schemas/raphael-camera-sensor-v1.json",
+  "title": "Raphael camera sensor descriptor v1",
+  "description": "One file per physical camera sensor. Source of truth for descending HAL metadata, kernel register tables and userland FigCapture format mapping.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name",
+    "display_name",
+    "id",
+    "position",
+    "status",
+    "i2c",
+    "ident",
+    "csi",
+    "bayer",
+    "bit_depth",
+    "orientation_deg",
+    "mirror",
+    "pixel_pitch_um",
+    "power",
+    "capabilities",
+    "modes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "raphael-camera-sensor/1"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 7,
+      "description": "Stable kernel sensor id (HAKIOS_CAMERA_SENSOR). Keep existing ids: 1=imx586, 2=s5k3t2."
+    },
+    "position": {
+      "type": "string",
+      "enum": [
+        "back_wide",
+        "back_ultrawide",
+        "back_tele",
+        "back_depth",
+        "back_macro",
+        "front"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "planned",
+        "experimental"
+      ]
+    },
+    "i2c": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bus", "address", "address_bits", "reg_addr_bits", "data_bits"],
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "address": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "description": "7-bit or 10-bit I2C slave address as defined by address_bits."
+        },
+        "address_bits": {
+          "type": "integer",
+          "enum": [7, 10]
+        },
+        "reg_addr_bits": {
+          "type": "integer",
+          "enum": [8, 16, 32]
+        },
+        "data_bits": {
+          "type": "integer",
+          "enum": [8, 16, 32]
+        }
+      }
+    },
+    "ident": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reg", "width_bytes", "mask", "value"],
+      "properties": {
+        "reg": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]+$"
+        },
+        "width_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "mask": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]+$"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]+$"
+        }
+      }
+    },
+    "csi": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phy", "lanes", "data_type", "virtual_channel"],
+      "properties": {
+        "phy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "lanes": {
+          "type": "integer",
+          "enum": [1, 2, 3, 4]
+        },
+        "data_type": {
+          "type": "string",
+          "enum": ["RAW10", "RAW12", "RAW14", "YUV422"]
+        },
+        "virtual_channel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        }
+      }
+    },
+    "bayer": {
+      "type": "string",
+      "enum": ["RGGB", "GRBG", "GBRG", "BGGR"]
+    },
+    "bit_depth": {
+      "type": "integer",
+      "enum": [10, 12, 14]
+    },
+    "orientation_deg": {
+      "type": "integer",
+      "enum": [0, 90, 180, 270],
+      "description": "Physical sensor mounting rotation, clockwise, relative to the phone's portrait top."
+    },
+    "mirror": {
+      "type": "boolean"
+    },
+    "pixel_pitch_um": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequencer", "rails", "mclk"],
+      "properties": {
+        "sequencer": {
+          "type": "string",
+          "description": "Named board power/GPIO sequence implemented by the kernel board profile."
+        },
+        "rails": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "min_mv", "max_mv", "mode", "set_mode"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]+$"
+              },
+              "min_mv": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_mv": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mode": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              },
+              "set_mode": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "mclk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "freq_hz", "gpio"],
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "freq_hz": {
+              "type": "integer",
+              "minimum": 1000000
+            },
+            "gpio": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            }
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "ae",
+          "awb",
+          "af",
+          "ois",
+          "torch",
+          "flash",
+          "popup_motor",
+          "raw10",
+          "raw12"
+        ]
+      }
+    },
+    "modes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "width",
+          "height",
+          "capture_format",
+          "bayer",
+          "bit_depth",
+          "max_fps",
+          "crop",
+          "gain",
+          "exposure",
+          "table"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "capture_format": {
+            "type": "string",
+            "enum": ["RAW10", "RAW12"]
+          },
+          "bayer": {
+            "type": "string",
+            "enum": ["RGGB", "GRBG", "GBRG", "BGGR"]
+          },
+          "bit_depth": {
+            "type": "integer",
+            "enum": [10, 12]
+          },
+          "max_fps": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "line_ns": {
+            "type": ["integer", "null"]
+          },
+          "frame_lines_min": {
+            "type": ["integer", "null"]
+          },
+          "frame_lines_max": {
+            "type": ["integer", "null"]
+          },
+          "crop": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "gain": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unity", "max", "type"],
+            "properties": {
+              "unity": {
+                "type": ["integer", "null"]
+              },
+              "max": {
+                "type": ["integer", "null"]
+              },
+              "step": {
+                "type": ["integer", "null"]
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          },
+          "exposure": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["max_lines", "margin"],
+            "properties": {
+              "max_lines": {
+                "type": ["integer", "null"]
+              },
+              "margin": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
+          "table": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["format", "source"],
+            "properties": {
+              "format": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tuning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["isp", "format"],
+      "properties": {
+        "isp": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
+      }
+    },
+    "actuator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "driver"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["lens_af", "popup_motor"]
+        },
+        "driver": {
+          "type": "string"
+        },
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}
