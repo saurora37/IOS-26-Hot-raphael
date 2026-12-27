@@ -105,11 +105,20 @@ struct rch_stream {
 
 /* ---- focus state shared across rear stream restarts -------------------------------------------- */
 
-enum { AF_WATCH, AF_STEADY, AF_CLIMB, AF_SWEEP, AF_FINE_SEARCH, AF_SETTLE };
+enum { AF_WATCH, AF_STEADY, AF_CLIMB, AF_SWEEP, AF_FINE_SEARCH, AF_SETTLE, AF_HOLD };
 #define AF_NEAR         16
 #define AF_FAR          768
 #define AF_STEP         48
 #define AF_FINE         12
+/* 0362: stop the low-contrast focus churn the 385 trace showed: eight full sweeps in 32 s, each one
+ * run off single-frame sharpness noise (0.001..0.02) in a flat/dim scene. A sweep is only trusted
+ * when its peak clears AF_HOLD_CONF and a neighbouring sample backs it up; otherwise the lens parks
+ * (AF_HOLD) until the scene really changes or the app asks for focus. A short cooldown after any
+ * sweep also lets AE settle instead of reading post-sweep exposure drift as a new decision. */
+#define AF_HOLD_CONF    0.08f
+#define AF_COOLDOWN_MS  3000
+#define AF_REARM_LEVEL  2.0f
+#define AF_REARM_SHARP  4.0f
 
 struct rch_af {
 	int             state;
@@ -129,6 +138,10 @@ struct rch_af {
 	float           sum_sharpness, sum_level;
 	unsigned        measured;
 	uint64_t        unlike_since, steady_since;
+	uint64_t        last_sweep;
+	uint16_t        probe_at[24];
+	float           probe_value[24];
+	unsigned        probes;
 	bool            warm_check;
 	bool            bounded_driver_ramp;
 };
@@ -198,6 +211,31 @@ rch_af_go(int device, struct rch_af *af, uint32_t target)
 }
 
 static void
+rch_af_probe(struct rch_af *af, uint32_t at, float sharpness)
+{
+	if (af->probes < sizeof(af->probe_at) / sizeof(af->probe_at[0])) {
+		af->probe_at[af->probes] = (uint16_t)at;
+		af->probe_value[af->probes] = sharpness;
+		af->probes++;
+	}
+}
+
+static void
+rch_af_sweep_start(int device, struct rch_af *af, uint64_t time)
+{
+	/* 0362: full-range sweep from the nearer end; every measured sample is kept (rch_af_probe) so
+	 * AF_SETTLE can tell a real peak from a lone noise spike. */
+	af->state = AF_SWEEP;
+	af->best_sharpness = -1;
+	af->worse = 0;
+	af->steps = 0;
+	af->probes = 0;
+	af->last_sweep = time;
+	af->way = af->at - af->minimum < af->maximum - af->at ? 1 : -1;
+	rch_af_go(device, af, af->way > 0 ? af->minimum : af->maximum);
+}
+
+static void
 rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f, const uint8_t *raw,
     const float window[4], bool locked)
 {
@@ -247,7 +285,7 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 	if (position_feedback && af->warm_check) {
 		af->warm_check = false;
 		if (af->sharpness > 0 && sharpness >= af->sharpness * 0.85f && sharpness <= af->sharpness * 1.5f &&
-		    level > af->level * 0.7f && level < af->level * 1.4f) {
+		    level > af->level * 0.5f && level < af->level * 2.0f) {
 			af->state = AF_WATCH;
 			af->now = af->sweep = false;
 			af->sharpness = sharpness;
@@ -259,8 +297,17 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 	}
 	switch (af->state) {
 	case AF_WATCH:
-		if (locked || (af->sharpness > 0 && sharpness > af->sharpness * 0.6f && level > af->level * 0.7f &&
-		    level < af->level * 1.4f)) {
+		if (locked || (af->sharpness > 0 && sharpness > af->sharpness * 0.6f && level > af->level * 0.5f &&
+		    level < af->level * 2.0f)) {
+			af->unlike = 0;
+			af->unlike_since = 0;
+			return;
+		}
+		if (position_feedback && af->last_sweep && rch_interval_ms(af->last_sweep, f->time) < AF_COOLDOWN_MS) {
+			/* 0362: AE/AGC settling right after a sweep moves sharpness and level around; follow
+			 * the new baseline for a moment instead of reading it as a reason for another sweep. */
+			af->sharpness = sharpness;
+			af->level = level;
 			af->unlike = 0;
 			af->unlike_since = 0;
 			return;
@@ -280,6 +327,15 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 		af->last_level = level;
 		return;
 	case AF_STEADY:
+		if (locked) {
+			/* 0361: a manual/locked focus holds where it is and never starts a search. */
+			af->state = AF_WATCH;
+			af->sharpness = sharpness;
+			af->level = level;
+			af->unlike = 0;
+			af->unlike_since = af->steady_since = 0;
+			return;
+		}
 		if (fabsf(sharpness - af->last_sharpness) < 0.15f * af->last_sharpness &&
 		    fabsf(level - af->last_level) < 0.1f * af->last_level) {
 			af->steady++;
@@ -297,24 +353,16 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 			return;
 		}
 		af->now = false;
-		if (af->sweep) {
-			af->sweep = false;
-			af->state = AF_SWEEP;
-			af->best_sharpness = -1;
-			af->worse = 0;
-			af->steps = 0;
-			af->way = af->at - af->minimum < af->maximum - af->at ? 1 : -1;
-			rch_af_go(device, af, af->way > 0 ? af->minimum : af->maximum);
-			return;
-		}
-		af->state = AF_CLIMB;
-		af->best = af->start = af->at;
-		af->best_sharpness = sharpness;
-		af->way = af->at + AF_STEP > af->maximum ? -1 : 1;
-		af->turned = false;
-		af->worse = 0;
-		af->steps = 0;
-		rch_af_go(device, af, (uint32_t)((int)af->at + af->way * AF_STEP));
+		af->sweep = false;
+		/*
+		 * 0361: every refocus is a full sweep of the range, like the 382 trace's
+		 * AutoFocusNow sweep. The dark-scene curve is unimodal and its peak is
+		 * far above the noise floor, while the local climb -- started from a
+		 * noisy single-frame dip -- walked onto noise (504, 0.186; 408, 0.103)
+		 * and parked the lens there. A full scan is ~9 samples at AF_STEP; the
+		 * fine search then refines around the best one.
+		 */
+		rch_af_sweep_start(device, af, f->time);
 		return;
 	case AF_CLIMB: {
 		int next = (int)af->at + af->way * AF_STEP;
@@ -346,14 +394,13 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 	}
 	case AF_SWEEP:
 		hal_say("focus: sweep: %u %.4f", af->at, sharpness);
+		rch_af_probe(af, af->at, sharpness);
 		if (sharpness > af->best_sharpness) {
 			af->best = af->at;
 			af->best_sharpness = sharpness;
-			af->worse = 0;
-		} else if (sharpness < af->best_sharpness * 0.85f) {
-			af->worse++;
 		}
-		if (af->worse < 2 && (int)af->at + af->way * AF_STEP >= (int)af->minimum &&
+		/* 0361: no early stop -- finish the range so one noise spike cannot end it. */
+		if ((int)af->at + af->way * AF_STEP >= (int)af->minimum &&
 		    (int)af->at + af->way * AF_STEP <= (int)af->maximum) {
 			rch_af_go(device, af, (uint32_t)((int)af->at + af->way * AF_STEP));
 			return;
@@ -363,6 +410,7 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 		rch_af_go(device, af, af->best > 2 * AF_FINE + af->minimum ? af->best - 2 * AF_FINE : af->minimum);
 		return;
 	case AF_FINE_SEARCH:
+		rch_af_probe(af, af->at, sharpness);
 		if (sharpness > af->best_sharpness) {
 			af->best = af->at;
 			af->best_sharpness = sharpness;
@@ -374,7 +422,29 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 		af->state = AF_SETTLE;
 		rch_af_go(device, af, af->best);
 		return;
-	case AF_SETTLE:
+	case AF_SETTLE: {
+		unsigned support = 0, i;
+
+		for (i = 0; i < af->probes; i++) {
+			int d = (int)af->probe_at[i] - (int)af->best;
+
+			if (d != 0 && d >= -2 * AF_STEP && d <= 2 * AF_STEP &&
+			    af->probe_value[i] >= af->best_sharpness * 0.5f) {
+				support++;
+			}
+		}
+		if (af->best_sharpness < AF_HOLD_CONF || support == 0) {
+			/* 0362: dim or textureless: this peak is noise (or a lone spike); park the lens and
+			 * do not keep the last confident focus overwritten by a noise position. */
+			af->state = AF_HOLD;
+			af->sharpness = sharpness;
+			af->level = level;
+			af->unlike = 0;
+			af->unlike_since = af->steady_since = 0;
+			hal_say("fix_362: focus: low confidence peak %.4f at %u (%u support) -- holding at %u, no auto hunt",
+			    af->best_sharpness, af->best, support, af->at);
+			return;
+		}
 		af->state = AF_WATCH;
 		af->sharpness = sharpness;
 		af->level = level;
@@ -387,6 +457,40 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 		}
 		hal_say("focus: the lens at %u after %u moves (sharpness %.3f)", af->at, af->steps, sharpness);
 		return;
+	}
+	case AF_HOLD: {
+		/* 0362: parked after a low-confidence sweep. Only real scene change wakes it:
+		 * AutoFocusNow/zoom (af->now), a big brightness move, or sharpness arriving above
+		 * both the confidence floor and 4x the parked floor -- and holding for 300 ms, so a
+		 * single noise spike (385: one 0.095 sample in a flat field) cannot restart the hunt. */
+		bool light_changed = af->level > 0 ? level > af->level * AF_REARM_LEVEL || level < af->level / AF_REARM_LEVEL
+		    : level > 1.0f;
+		bool sharp_enough = sharpness >= AF_HOLD_CONF && sharpness >= af->sharpness * AF_REARM_SHARP;
+
+		if (locked) {
+			return;
+		}
+		if (!af->now && !light_changed) {
+			if (!sharp_enough) {
+				af->unlike_since = 0;
+				return;
+			}
+			if (!af->unlike_since) {
+				af->unlike_since = f->time;
+				return;
+			}
+			if (rch_interval_ms(af->unlike_since, f->time) < 300) {
+				return;
+			}
+		}
+		af->unlike_since = 0;
+		hal_say("fix_362: focus: re-arm at %u (sharpness %.4f level %.1f, parked %.4f/%.1f)%s", af->at, sharpness,
+		    level, af->sharpness, af->level, af->now ? " [requested]" : "");
+		af->now = false;
+		af->sweep = false;
+		rch_af_sweep_start(device, af, f->time);
+		return;
+	}
 	default:
 		return;
 	}
@@ -538,8 +642,20 @@ rch_render_into(CVPixelBufferRef pb, const struct isp *isp, const struct hakios_
 	struct isp frame_isp = *isp;
 
 	frame_isp.preview = !still;
-	struct rch_render_job job = { &frame_isp, f, raw, pb, pf, width, height, 8, still && pf != PF_BGRA, NULL, NULL, 0 };
+	struct rch_render_job job = { &frame_isp, f, raw, pb, pf, width, height, 32, still && pf != PF_BGRA, NULL, NULL, 0 };
 	uint8_t *picture8 = NULL;
+
+	{
+		/* fix_366: 8 coarse chunks let the four little cores set the tail; 32 chunks let the
+		 * big cores steal work and cut the preview render (median ~20 ms) comfortably under
+		 * the 33 ms sensor frame boundary. */
+		static bool said_pieces;
+
+		if (!said_pieces) {
+			said_pieces = true;
+			hal_say("fix_366: preview render pieces=%u build=-O3", job.pieces);
+		}
+	}
 
 	if (pf == PF_PF20 || pf == PF_XF20 || pf == PF_X420) {
 		job.row8 = ((size_t)width + 63) & ~(size_t)63;
@@ -874,7 +990,7 @@ rch_worker(void *context)
 			af.sweep = !rear_warm_starting && !manual_pending;
 		}
 		rch_af_frame(device, &af, f, raw, af_window, af_locked);
-		if (rear_warm_starting && af.state == AF_WATCH && af.sharpness > 0) {
+		if (rear_warm_starting && (af.state == AF_WATCH || af.state == AF_HOLD) && af.sharpness > 0) {
 			rear_warm_starting = false;
 		}
 		uint64_t controlled = mach_absolute_time();

@@ -211,3 +211,12 @@ Schema：`phone/camera/config/sensors/schema.json`
 - 不把测试/诊断代码放进正式 overlay；调试日志继续走 `/private/var/local/hakios.debug` 门控。
 - 任何阶段都不能破坏已打通的相机/音频/蓝牙/SIM/Wi-Fi 等硬件服务；不自动重启设备。
 - 每次实机验收只改一个变量，日志保留最少必要信息。
+
+## 8. 后续进展（2026-12-27 阶段 382–390）
+
+- **VCM 自动对焦**：内核补丁 `0358-sweet-raphael-camera-vcm.patch`（xnu-320）驱动 DW9763（I2C 0x0c、GPIO83 VAF、DAC 180..579、步进 ≤32 + 回读校验、deinit ramp 到 0），帧头回填 focus/range magic；HAL `position_feedback` 对齐。381 拍照模糊根因是 `HAKIOS_CAMERA_FOCUS` 返回 `ENOTSUP`、VCM 未驱动。
+- **AF 驻停（camera 0362）**：低置信峰值进 `AF_HOLD` 不再自动拉风箱，场景变化/手动对焦重新唤醒；冷/热启动全行程 sweep 后细扫。自动恢复会话仅约 5.2 s，`fix_362: focus:` 仍需实际打开相机停留才能观测。
+- **预览延迟（camera 0363）**：385 日志 HAL `outputs` 中位 20.8 ms（p90 32.2 ms），处理时间偶发越过 33 ms 帧边界导致掉帧（后摄 ~18.5 fps）。`rch_render_into` 的 `dispatch_apply_f` 分片 8→32，库编译加 `-O3 -fno-math-errno -fno-trapping-math`；CI `camera-userland` run 207 产出 `libhakios.media.dylib` 260,448 B md5 `7535bc70a09b1c07c48f51aed8def5fc`（含 `fix_366: preview render pieces=32`），测试镜像 `shim-388-latency-auto300.img` md5 `450953287bae96dad03c07d4910df083`（保留 387 图标缓存规则，overlay stamp `redwood/fw/latency-overlay-388`）。
+- **首启图标缓存**：`shim-387` 让 overlay `.sweet-rm` 保留 `hot0151` purge 标记与 `SpringBoard/IconState.plist`，避免每次换 stamp 触发 IconsCache 清空 / SpringBoard 重建图标导致 `iconservicesagent` 建 Metal device `OutOfMemory(Device)`；实机首启 32+11个 surface、hot-prime 1.4 s。
+- **待办**：0363 实机帧率验证、拍照收尾 `-16800`、`fix_375` upright 开销与预览“抢画面”/撕裂、液态玻璃共存、壁纸、Photos 缩略图/连拍回归。
+

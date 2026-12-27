@@ -8,7 +8,27 @@
 
 
 
-## 最新状态（2026-12-27）
+## 最新状态（2026-12-27 阶段 390）
+
+### ✅ 桌面图标：换 overlay 首启图标全丢根因修复（`shim-387-iconkeep`，日志验证通过）
+
+- **现象**：每次换 overlay stamp 后首启桌面图标全部不显示，二次启动才恢复；386 首启 `iconservicesagent` 建 Metal device 报 `OutOfMemory(Device) in 2670 ms`、0 个 icon surface，`hot-prime` 32.0 s；386b 二启 1709 ms OK、`hot-prime` 4.6 s。
+- **根因**：overlay `.sweet-rm` 每次都删除 `private/var/local/.hot0151-iconscache-purged-v5` / `.hot0151-caches-purged-v4` 和 `SpringBoard/IconState.plist`（+ backup），`hot-bootprep` 发现标记缺失后清空 IconsCache、SpringBoard 重建全部图标；iconservicesagent 冷启与 shader 预热争 GPU，导致建 Metal device 失败。
+- **修法**：`shim-387` 从 `.sweet-rm` 去掉上述 5 条删除项（96→91 条），保留图标缓存与桌面布局，其余 overlay 内容不变；`D:\hktmp\mk387.py` / `mk387prod.py`。
+- **实机验证**（387 首启日志 `log387.txt` 4,089 行至 357 s）：`iconservicesagent` `Turnip Adreno (TM) 640 in 1206 ms` OK、创建 32 个 SWEET SURF、peak 143 MB；`SpringBoard` 创建 11 个 surface（含 8×120x120）；`hot-prime` 1.4 s；HFS 上 `IconState.plist` 3,841 B 与两枚 hot0151 标记保留。
+- **镜像**：生产版 `shim-387-iconkeep.img`（75,636,736 B，md5 `4918c9aa220f5c6f48e8cba8e2217a92`，`flamereboot=0`，overlay stamp `redwood/fw/iconkeep-overlay-387`）已刷入设备并重启；测试版 `shim-387-iconkeep-auto300.img` md5 `925518c32846e0dd4c2426e08f4fdbaf`。
+
+### 🟡 摄像头：DW9763 VCM 自动对焦 + 0362 驻停完成，预览延迟优化 0363 已出包待实测
+
+- **VCM 自动对焦（xnu 0358 / xnu-320 + shim-382）**：按上游已验证 OEM DW9763 序列实现内核 VCM（I2C 0x0c、GPIO83 VAF 供电、DAC 180..579、每步 ≤32 + idle / 回读校验、deinit ramp 到 0；帧头回填 focus 与 range magic 0x41465231,180,579）。381 后摄拍照模糊根因是 VCM 未驱动（`HAKIOS_CAMERA_FOCUS` 返回 `ENOTSUP`，日志 0 条 focus/sweep）。
+- **对焦驻停（camera 0362）**：低置信峰值进入 `AF_HOLD` 不再自动拉风箱；场景变化或手动对焦重新唤醒；冷/热启动全行程 sweep（180→372 五采样）后细扫。自动会话只维持约 5.2 s，尚需实际打开相机停留验证 `fix_362: focus:` 日志。
+- **预览延迟（camera 0363，CI `camera-userland` run 207 SUCCESS）**：385 日志显示 HAL 单帧 `outputs` 中位 20.8 ms（p90 32.2 ms），偶发跨过 33 ms 帧边界 → 后摄约 18.5 fps。0363 把 `rch_render_into` 的 `dispatch_apply_f` 分片从 8 增至 32（大核可抢占更多分片、削减小核尾部），lib 编译改 `-O3 -fno-math-errno -fno-trapping-math`；新 `libhakios.media.dylib` 260,448 B md5 `7535bc70a09b1c07c48f51aed8def5fc`，含 `fix_366: preview render pieces=32` 标记。测试镜像 `D:\hktmp\k388\shim-388-latency-auto300.img`（75,644,928 B，md5 `450953287bae96dad03c07d4910df083`，overlay stamp `redwood/fw/latency-overlay-388`，保留 387 的图标缓存规则）待实机测试。
+- **仍待**：① 0363 实机帧率/延迟收益（目标把 HAL outputs 压到 ~12 ms 以内、避免跨帧边界）；② 拍照收尾 `BWPhotoEncoderNode handleNodeError err:-16800` / `encoder controller cancel #3`；③ Photos 缩略图、连拍、前后摄拍照回归；④ 预览“抢画面”/撕裂与液态玻璃共存方案；⑤ 壁纸显示。
+
+---
+
+## 历史状态（2026-12-27 阶段 381）
+
 
 ### ✅ 摄像头：相机 HAL Phase 1 实机打通（`shim-381-camera-hal`）——后摄/前摄预览 + HEIC 拍照
 
@@ -111,7 +131,7 @@
 | Wi-Fi | 🟡 部分 | WCN3990 `shim-342ai` 实机 WPA2 keys + joined `杂鱼~杂鱼~`（57–87s）；DHCP/长期稳定性待验 |
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
 | GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；Turnip 0110 修复 shim-268 无 SMMU fault/DeviceLost；**shim-342ai `mtl2-clients` 白名单消 chronod OOM、hot-prime 38→15.7s**；tile pipeline 待做 |
-| 摄像头（IMX586 + S5K3T2 前摄） | 🟢 前后摄预览打通 | **后摄：shim-325 / camera-userland-71 后置预览 180s 双路出帧（935+ 帧）；前摄：shim-342ac 预览图完整建立并连续 2 分钟出帧（759 帧、fps 4.95、0 崩溃，`out=0x0`=0、`graph stop`=0）；拍照/fps 优化/色彩待验** |
+| 摄像头（IMX586 + S5K3T2 前摄） | 🟢 前后摄预览 + HEIC 拍照 + VCM 自动对焦 | **HAL Phase 1 实机通过（shim-381，后摄 18.5 fps / 前摄 28 fps，HEIC 3024×4032 落盘）；VCM DW9763 0358 + 0362 对焦驻停已合入；0363 32 分片预览延迟优化已出包（camera-userland-207 / shim-388）待实测；拍照 teardown、画质/FPS 待续** |
 | 蓝牙 | 🟢 链路/地址打通 | **shim-340：真实 BD_ADDR `20:f4:78:01:4b:24`、`drop=0` 稳定 2h；UI 开关/搜索目视待做** |
 | SIM 读卡 / 基带 | 🟢 SIM 读卡打通 | **shim-340：`sim_present=true/app_state=ready`、LTE UNICOM 460-01 已注册 3/4 格；通话/数据/短信待验** |
 | 振动 / rdar | 🟡 驱动+节点已通 | **shim-342ai：`hapticprobe` 打开 `/dev/hakios-haptic` 且 `write(t)=1`（`OK/W1`）；系统 VibeSynth/UI 链待接** |
