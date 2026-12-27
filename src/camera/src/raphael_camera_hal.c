@@ -117,7 +117,10 @@ enum { AF_WATCH, AF_STEADY, AF_CLIMB, AF_SWEEP, AF_FINE_SEARCH, AF_SETTLE, AF_HO
  * sweep also lets AE settle instead of reading post-sweep exposure drift as a new decision. */
 #define AF_HOLD_CONF    0.08f
 #define AF_COOLDOWN_MS  3000
-#define AF_REARM_LEVEL  2.0f
+/* 0364: the sensor's AE jumps exactly 2x between 32.8 ms/30 fps and 65.9 ms/15 fps, so a
+ * 2.0x level band re-armed immediately after every low-confidence hold (388 log lines
+ * 3237/3471/4186/4204/4658/4713: level ratio 2.03-2.33x). Widen to 3x. */
+#define AF_REARM_LEVEL  3.0f
 #define AF_REARM_SHARP  4.0f
 
 struct rch_af {
@@ -247,6 +250,14 @@ rch_af_frame(int device, struct rch_af *af, const struct hakios_camera_frame *f,
 	af->bounded_driver_ramp = position_feedback;
 	if (f->focus == HAKIOS_CAMERA_NO_FOCUS) {
 		return;
+	}
+	if (position_feedback) {
+		static bool said364;
+
+		if (!said364) {
+			said364 = true;
+			hal_say("fix_364: AF_HOLD re-arm level band 0.33..3x");
+		}
 	}
 	af->minimum = AF_NEAR;
 	af->maximum = AF_FAR;

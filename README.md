@@ -8,6 +8,16 @@
 
 
 
+## 最新状态（2026-12-27 阶段 388 实测更新）
+
+- **图标首启修复稳定**：387 生产版 43min 稳态日志（`log387b.txt` 2,587.8s）首启 iconservicesagent 50 个 surface create、SpringBoard 10 个（8×120x120+272x184+312x202+60x60）、`IconState.plist` 3,841 B 与两枚 hot0151 purge 标记保留、无 OOM/crash → 换 overlay 后首启图标恢复且布局保留。388 首启 iconservicesagent 1,840 ms OK（36 surface）、SpringBoard 4,905 ms（11 surface）。
+- **VCM 自动对焦 / 0362 驻停已实机验证**（shim-388 auto300 5 分钟）：`fix_362: focus: low confidence ... holding at ..., no auto hunt` 7 次（0.0463@276、0.2676@243、0.0218@387、0.1761@339、0.0280@564、0.0578@579、0.0669@579），`re-arm` 6 次，`the lens at 540 after 15 moves (sharpness 0.406)` / `444 after 15 moves (0.448)`；单次对焦约 1.0–1.5 s（VCM 每帧 ≤32 DAC 斜坡跨越 399 范围约 13 帧 + 低光 66 ms 帧长）。
+- **0363 预览延迟实测**：`fix_366: preview render pieces=32 build=-O3` 生效；HAL `outputs` 中位 19.7 ms / p90 30.2（385 为 20.8 / 32.2，小幅下降）。后摄低光 15.01 fps 的根因是 AE 曝光策略：`exposure 65.9 ms / gain 16x / frame_lines 6112`（32.8 ms/30 fps 与 65.9 ms/15 fps 两档），`read=41 ms` 是等 sensor 新帧而非渲染；亮场片段 total 30–37 ms、SecondaryScaler 27.74 fps、前摄 29.45 fps。流重启首帧延迟 1.0–1.9 s 仍待处理。
+- **0364（已构建未刷）**：`AF_REARM_LEVEL` 2.0→3.0（commit `d7e5fbf`，CI camera-userland #208 SUCCESS），针对 AE 2x 步进导致 hold 后 level 比 2.03–2.33x 越过 2x 阈值立即重扫；未刷入设备。
+- **当前设备 boot**：`shim-388-latency.img`（75,644,928 B，md5 `2accb5a2f859fd2b28b28221c7ed170e`，`flamereboot=0`，overlay stamp `redwood/fw/latency-overlay-388`，图标缓存保留 + camera 0363/0362），已刷入并重启进 iOS。
+
+---
+
 ## 最新状态（2026-12-27 阶段 390）
 
 ### ✅ 桌面图标：换 overlay 首启图标全丢根因修复（`shim-387-iconkeep`，日志验证通过）

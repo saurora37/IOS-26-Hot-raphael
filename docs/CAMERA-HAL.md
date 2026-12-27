@@ -220,3 +220,9 @@ Schema：`phone/camera/config/sensors/schema.json`
 - **首启图标缓存**：`shim-387` 让 overlay `.sweet-rm` 保留 `hot0151` purge 标记与 `SpringBoard/IconState.plist`，避免每次换 stamp 触发 IconsCache 清空 / SpringBoard 重建图标导致 `iconservicesagent` 建 Metal device `OutOfMemory(Device)`；实机首启 32+11个 surface、hot-prime 1.4 s。
 - **待办**：0363 实机帧率验证、拍照收尾 `-16800`、`fix_375` upright 开销与预览“抢画面”/撕裂、液态玻璃共存、壁纸、Photos 缩略图/连拍回归。
 
+## 9. 阶段 388 实测（2026-12-27）
+
+- **0362 对焦驻停**：5 min 实测命中 7 次低置信 hold（不再自动连扫）、6 次 re-arm、118 行 sweep 采样；`the lens at 540/444 after 15 moves` 触达清晰峰值。多数 hold 后立即 re-arm 来自 AE 在 32.8 ms/30 fps 与 65.9 ms/15 fps 间的 2x brightness 步进，使 level 比达到 2.03–2.33x 越过 `AF_REARM_LEVEL=2.0`。0364 放宽到 3.0x（`d7e5fbf`，CI #208 SUCCESS）尚未刷机。
+- **0363 预览渲染**：`dispatch_apply_f` 分片 32 + `-O3` 生效（`fix_366` 日志 1 条），HAL outputs 中位 19.7 ms / p90 30.2（385：20.8/32.2）。低光 15 fps 主因 AE `exposure 65.9 ms`、`frame_lines 6112`、`gain 16x`，并非渲染；亮场 27–30 fps。流重启首帧 1.0–1.9 s 待优化。
+- **设备**：`shim-388-latency.img`（md5 `2accb5a2f859fd2b28b28221c7ed170e`，flamereboot=0，保留 387 图标缓存/IconState 规则）已刷入。
+
