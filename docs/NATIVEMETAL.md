@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -191,8 +191,37 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 验证 `dw0=((0x12340000^0x11111111)+0x22222222*3+0x33333333*5+0x44444444*7+0) mod 2^32=0x47695552`、`dw63=0x476955ae`；输出尾部 64 项仍为 `0xA5A5A5A5`（tail_bad=0/64）。copy/clear/tri/vary/tex/tex2/cs/cs2 全部保持 PASS，无 TIMEOUT / smmu fsr / GPU hang。Stage 1g PASS：A640 compute 的 bindless 64B 混合描述符表支持 UBO+SSBO 共存，`ldc` UBO 与 uniform preamble（`shps/getone/shpe` + `ldc.4.k`）在 A640 上实机验证通过，UBO 描述符编码与 `SP_CS_CONFIG.BINDLESS_UBO` 确认。
 
+## Stage 1h：A640 compute bindless sampled texture + sampler（实机 PASS）
+
+目标：在 Stage 1g 的 3×64B 平铺 bindless 描述符表上验证 compute 采样纹理+采样器：slot0 = 64B A640 纹理描述符（64×64 RGBA8 UNORM linear，含 `SWAP(WZYX)`），slot1 = 64B 槽内前 16B 的 A640 采样器描述符（nearest/clamp，`0x00060920 0x00000040 0 0`，word4..15 清零），slot2 = 64B SSBO 输出描述符（64×u32）；8×8 workgroup 每个 invocation 用 `saml`（显式 LOD=0）采样 texel `(x*8+1, y*8+2)` 的中心 `((sx+0.5)/64, (sy+0.5)/64)`，输出 `r | g<<8 | b<<16 | a<<24`（RGBA8→float→u32×255+0.5）。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs4.c`：NIR 生成器，bindless `tex=slot0`、`samp=slot1`、`out=slot2`；`nir_build_tex(nir_texop_tex, .texture_handle=tex, .sampler_handle=samp, .lod=0.0f)` → IR3 反汇编确认 `saml.base0 (f32)(xyzw)r2.x, r1.z, r1.y, s#1, t#0`（coord vec2 在连续寄存器 `r1.z/w`，LOD=0 在 `r1.y`），`stib.b.untyped.1d.u32.1.imm.base0 r2.w, r0.x, 2`。编译器元数据 `a640_cs4_meta.h`：`bin=64 dwords instrlen=2 constlen=4 max_reg=2 max_half=-1 branchstack=0 early_preamble=0 mergedregs=1 double_threadsize=0 num_uavs=1 num_samp=0 bindless_tex=1 bindless_samp=1 bindless_ibo=1 bindless_ubo=0`；`imm_base_vec4=0`，3 个立即数 `[0x3c800000=1/64, 0x3f000000=0.5, 0x437f0000=255.0]`，无 uniform preamble（constlen 4）。
+- `src/nativemetal/a640_tri/cs4_ib.cpp`：101-dword IB（`cs4.ib`、`cs4_ib_data.h`）。池布局：TEX `0x1C6C000..0x1C70000`（16KB）、DESC `0x1C70000`（3×64B=192B）、OUT `0x1C70100`（128 dwords=512B）、CS `0x1C70400`（256B）；IOVA 基 `0x11C6C000/…`。
+  - 描述符表 slot0（16 dword）：`0c006880 00200040 20008002 00000004 11c6c000 00020000 00000000 00000000`（`TILE6_LINEAR|SWIZ XYZW|FMT6_8_8_8_8_UNORM|SWAP WZYX`、W=64/H=64、PITCH=256/PITCHALIGN=2、DEPTH=1）。
+  - slot1（offset 64，前 16B）：`00060920 00000040 00000000 00000000`（Stage 1d 相同 nearest/clamp sampler；其余 48B 为零）。
+  - slot2（offset 128，16 dword）：`12c0a880 00000040 80000010 00000000 11c70100 00000000`（SSBO out，WIDTH=64）。
+  - 状态：`SP_CS_CONST_CONFIG=0x101`（constlen 4 + ENABLED）；`SP_CS_CONFIG=0x00420307`（ENABLED | BINDLESS_TEX bit0 | BINDLESS_SAMP bit1 | BINDLESS_UAV bit2 | NTEX=1<<9 | NSAMP=1<<17 | NUAV=1<<22）；`SP_CS_CNTL_0=0x80000180`（branchstack=0、fullregfootprint=3、mergedregs）；`SP_CS_INSTR_SIZE=2`；`SP_CS_BINDLESS_BASE[0]=0x11C70003`（SP 0xa9e8 + HLSQ 0xb9c0）；立即数经 `CP_LOAD_STATE6_FRAG` 上传到 c0..c2；IB 同时重放与 Stage 1d 相同的 `SP_MODE_CNTL`/`TPL1_MODE_CNTL=0xa2` 等 TPL1 全局模式寄存器；第二次 `SP_UPDATE_CNTL=0x3e60`（cs_bindless=0x1f）。
+- 内核补丁：`patches/0373-sweet-gpu-a640-tex-bindless.patch`（6,822 B，sha256 `6319d57f7324066fcc21eea70ed4cce47f7f0f5f5033b44a71a16731b1230567`）；已推上游 `saurora37/IOS-26-Hot` `ci/sb16` commit `41d8bae285ff52d6a5be5bf13c90c1b156732957`；开机自检新增 `A640SMOKE: cs4`，仍由 boot-arg `a640smoke=1` 门控。
+
+### CI 与实机结果
+
+- xnu run 358（run id `52365319257`）SUCCESS → `kernel.development.sweet` 22,004,168 B，md5 `1e5835821e60122c60dde3c6d8fac674`（`A640SMOKE` 10 处、`A640SMOKE: cs4` 1 处）。
+- 镜像：`shim-407-a640tex-auto300.img` 75,730,944 B，md5 `45df846d7d397c105d5e6666386739a9`（prod md5 `fc1335771f5b23facc4d7bc8f29bbf8b`）；TWRP 5037 刷入后按 18489 块回读 md5 一致。
+- auto300 300s 回落 fastboot → watcher 自动 `fastboot boot rec-12.img` 进 TWRP 5038，回收 `log407.txt`（末行 357.567s）、`ring407.bin`、`dump_slots_407.bin`、`slot0_407.png`、`fetched\auto407_summary.txt`、`fetched\auto407_done.txt`。
+
+```text
+[  17.939] SWEET GPU: A640SMOKE: cs4 rc=0 bad=0/64 first=4294967295 got=0x00000000 want=0x00000000 tail_bad=0/64 dw0=0x832b120d dw63=0xf3039acd PASS (bindless tex saml s#1,t#0 + SSBO stib, 3 descriptors)
+[  17.939] SWEET GPU: bring-up done, GPU ready in 286 ms (pool 0x108400000)
+```
+
+验证期望：idx0 `(sx=1,sy=2)` → RGBA `(0x0d,0x12,0x2b,0x83)` → `0x832b120d`；idx63 `(sx=57,sy=58)` → RGBA `(0xcd,0x9a,0x03,0xf3)` → `0xf3039acd`；`bad=0/64`、尾部 64 项 sentinel 未动、无 TIMEOUT。copy/clear/tri/vary/tex/tex2/cs/cs2/cs3 全部保持 PASS。Stage 1h PASS：A640 compute bindless 64B 表支持 纹理 + 独立 sampler + SSBO 混合，`saml.base0 … s#1,t#0` 与 compute 侧 TPL1 采样实机验证通过，`SP_CS_CONFIG` 的 `BINDLESS_TEX`/`BINDLESS_SAMP`/`NTEX=1`/`NSAMP=1` 编码确认。
+
+观察项：本次 `log407` 在 39.548s（smoke 全部结束后、生产 HotMetal2 第一次 `GPU present stage=1` 的 stage-reuse 等待）出现一次 `stage-reuse: GPU hang or fault (fence 166, done 156, smmu fsr 0 far c07faa73cd44 fsynr0 7087b): reset`，随后 `recover: soft reset + CP init -> 0` 自动恢复；log400–406 无该记录。`cs4` 自身与 bring-up 已完成且无 fault，此现象仅在 `a640smoke=1` 诊断镜像中出现，原因（生产 stage-reuse 时序竞态或诊断 compute 状态残留）待排查；正式生产镜像不启用 `a640smoke`，不受影响。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f/1g 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）。
-- 下一步：compute bindless sampled texture + sampler（独立 sampler slot，`saml.base0 ... s#/t#`）、storage image/imageblock（真实 NRFV1/QuartzCore explicit compute imageblock）、compute local memory/barrier，以及 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估。
+- Stage 1a/1b/1c/1d/1e/1f/1g/1h 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）。
+- 下一步：storage image/imageblock（真实 NRFV1/QuartzCore explicit compute imageblock）、compute local memory/barrier、NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估；并排查 log407 39.5s 生产 stage-reuse reset 是否与诊断 compute 状态残留或生产时序竞态有关。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。

@@ -1,0 +1,140 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -910,6 +910,72 @@
+     0x00000000u,0x00000000u,0x70268000u,
+ };
+ 
++
++/* ---- 0373: Stage 1h compute bindless sampled texture + sampler smoke (saml s#1,t#0 + stib) ---- */
++#define A640_CS4_BIN_DWORDS 64u
++#define A640_CS4_INSTRLEN 2u
++#define A640_CS4_CONSTLEN 4u
++#define A640_CS4_MAX_REG 2
++#define A640_CS4_MAX_HALF_REG -1
++#define A640_CS4_BRANCHSTACK 0u
++#define A640_CS4_EARLY_PREAMBLE 0
++#define A640_CS4_MERGEDREGS 1
++#define A640_CS4_DOUBLE_THREADSIZE 0
++#define A640_CS4_LOCAL_ID_REGID 0x00u
++#define A640_CS4_WGID_REGID 0xfcu
++#define A640_CS4_NUAV 1u
++#define A640_CS4_NUM_SAMP 0
++#define A640_CS4_BINDLESS_TEX 1
++#define A640_CS4_BINDLESS_SAMP 1
++#define A640_CS4_BINDLESS_IBO 1
++#define A640_CS4_BINDLESS_UBO 0
++#define A640_CS4_IMM_BASE_VEC4 0u
++#define A640_CS4_IMM_COUNT 3u
++static const uint32_t a640_cs4_imm[] = {0x3c800000u,0x3f000000u,0x437f0000u};
++#define A640_CS4_TEX_OFF 0x1c6c000ULL
++#define A640_CS4_OUT_OFF 0x1c70100ULL
++#define A640_CS4_DESC_OFF 0x1c70000ULL
++#define A640_CS4_BIN_OFF 0x1c70400ULL
++#define A640_CS4_TEX_IOVA 0x11c6c000ULL
++#define A640_CS4_OUT_IOVA 0x11c70100ULL
++#define A640_CS4_DESC_IOVA 0x11c70000ULL
++#define A640_CS4_BIN_IOVA 0x11c70400ULL
++#define A640_CS4_DESC_DWORDS 48u
++#define A640_CS4_IB_DWORDS 101u
++static const uint32_t a640_cs4_desc[] = {
++    0x0c006880u,0x00200040u,0x20008002u,0x00000004u,0x11c6c000u,0x00020000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00060920u,0x00000040u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x12c0a880u,0x00000040u,0x80000010u,0x00000000u,0x11c70100u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_cs4_bin[] = {
++    0x20030001u,0x46d00001u,0x20030000u,0x46d00002u,0x00000000u,0x204cc005u,0x00000000u,0x00000000u,
++    0x20020001u,0x42100004u,0x20010002u,0x42100003u,0x00000001u,0x42100800u,0x00000004u,0x200c4004u,
++    0x00000003u,0x200c4003u,0x00000000u,0x00000100u,0x28010004u,0x40100004u,0x28010003u,0x40180003u,
++    0x10000004u,0x40700007u,0x10000003u,0x40780806u,0x00000000u,0x00000200u,0xc0200a0du,0xa1481f08u,
++    0x10019002u,0x73840308u,0x00000008u,0x2004cb08u,0x00000000u,0x00000000u,0x0008b008u,0x65848c09u,
++    0x0009b010u,0x65850c0au,0x000ab018u,0x65858c0bu,0x00000000u,0x00000200u,0x00674100u,0xc026040bu,
++    0x00000000u,0x03000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_cs4_ib[] = {
++    0x70460001u,0x00000031u,0x70268000u,0x70e30001u,0x00000000u,0x48ae0401u,0x00000000u,0x40ae0f01u,
++    0x0000003fu,0x40b60501u,0x00000044u,0x48b18201u,0x00000000u,0x40a9a801u,0x00000000u,0x40ab0001u,
++    0x00000005u,0x40b18301u,0x00000000u,0x40b30901u,0x000000a2u,0x48ab2001u,0x00000000u,0x40bb0801u,
++    0x00000060u,0x40b98701u,0x00000101u,0x48a9bb01u,0x00420307u,0x40a9b001u,0x80000180u,0x40a9bc01u,
++    0x00000002u,0x40a9b301u,0x00000000u,0x48a9b402u,0x11c70400u,0x00000000u,0x40a9b601u,0x00000000u,
++    0x48a9b702u,0x00000000u,0x00000000u,0x40a9b901u,0x00000000u,0x48a9bd01u,0x00000000u,0x48a9b101u,
++    0x00000001u,0x48b99701u,0x00fcfcfcu,0x48b99801u,0x000000fcu,0x48a9e802u,0x11c70003u,0x00000000u,
++    0x40b9c002u,0x11c70003u,0x00000000u,0x40bb0801u,0x00003e60u,0x70348003u,0x00b60000u,0x11c70400u,
++    0x00000000u,0x70340007u,0x00744000u,0x00000000u,0x00000000u,0x3c800000u,0x3f000000u,0x437f0000u,
++    0x00000000u,0x70e50001u,0x00000008u,0x40b99001u,0x0000701fu,0x48b99101u,0x00000008u,0x48b99201u,
++    0x00000000u,0x40b99301u,0x00000008u,0x48b99401u,0x00000000u,0x40b99501u,0x00000001u,0x40b99601u,
++    0x00000000u,0x70b30004u,0x00000000u,0x00000001u,0x00000001u,0x00000001u,0x70268000u,0x70460004u,
++    0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
++};
++
+ static void
+ a640_smoke_run(void)
+ {
+@@ -1285,6 +1351,64 @@
+ 			    cs3_out[0], cs3_out[63], cs3_pass ? "PASS" : "FAIL");
+ 			rc = cs3_rc;
+ 		}
++
++		/* ---- 0373: Stage 1h compute bindless sampled texture + sampler smoke ---- */
++		if (rc == 0) {
++			static uint8_t cs4_tex[A640_SMOKE_BYTES];
++			static uint32_t cs4_out[128];
++			uint32_t cs4_bad = 0, cs4_tail_bad = 0, cs4_first = 0xFFFFFFFFu;
++			uint32_t cs4_got = 0, cs4_want = 0;
++			for (uint32_t y = 0; y < 64; y++) {
++				for (uint32_t x = 0; x < 64; x++) {
++					uint8_t *q = &cs4_tex[y * 0x100 + x * 4];
++					q[0] = (uint8_t)(x * 3u + y * 5u);
++					q[1] = (uint8_t)(x * 7u + 11u);
++					q[2] = (uint8_t)(y * 13u + 17u);
++					q[3] = (uint8_t)(0x80u + ((x + y) & 0x7fu));
++				}
++			}
++			for (uint32_t i = 0; i < 128; i++)
++				cs4_out[i] = 0xA5A5A5A5u;
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_CS4_TEX_OFF), cs4_tex, sizeof(cs4_tex));
++			a6_write(a6_pool_pa(&gpu, A640_CS4_OUT_OFF), cs4_out, sizeof(cs4_out));
++			a6_write(a6_pool_pa(&gpu, A640_CS4_DESC_OFF), a640_cs4_desc, sizeof(a640_cs4_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_CS4_BIN_OFF), a640_cs4_bin, sizeof(a640_cs4_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_cs4_ib, sizeof(a640_cs4_ib));
++			int cs4_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_cs4_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_CS4_OUT_OFF), cs4_out, sizeof(cs4_out));
++			for (uint32_t y = 0; y < 8; y++) {
++				for (uint32_t x = 0; x < 8; x++) {
++					uint32_t sx = x * 8u + 1u;
++					uint32_t sy = y * 8u + 2u;
++					uint32_t r = (sx * 3u + sy * 5u) & 0xffu;
++					uint32_t g = (sx * 7u + 11u) & 0xffu;
++					uint32_t b = (sy * 13u + 17u) & 0xffu;
++					uint32_t a = 0x80u + ((sx + sy) & 0x7fu);
++					uint32_t want = r | (g << 8) | (b << 16) | (a << 24);
++					uint32_t i = y * 8u + x;
++					if (cs4_out[i] != want) {
++						if (cs4_bad == 0) {
++							cs4_first = i;
++							cs4_got = cs4_out[i];
++							cs4_want = want;
++						}
++						cs4_bad++;
++					}
++				}
++			}
++			for (uint32_t i = 64; i < 128; i++) {
++				if (cs4_out[i] != 0xA5A5A5A5u)
++					cs4_tail_bad++;
++			}
++			bool cs4_pass = cs4_rc == 0 && cs4_bad == 0 && cs4_tail_bad == 0;
++			a6_log("A640SMOKE: cs4 rc=%d bad=%u/64 first=%u got=0x%08x want=0x%08x tail_bad=%u/64 dw0=0x%08x dw63=0x%08x %s (bindless tex saml s#1,t#0 + SSBO stib, 3 descriptors)\n",
++			    cs4_rc, cs4_bad, cs4_first, cs4_got, cs4_want, cs4_tail_bad,
++			    cs4_out[0], cs4_out[63], cs4_pass ? "PASS" : "FAIL");
++			rc = cs4_rc;
++		}
+ 	}
+ }
+ 

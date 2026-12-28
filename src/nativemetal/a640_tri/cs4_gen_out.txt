@@ -1,0 +1,63 @@
+CS4 size=256 instrlen=2 constlen=4 max_reg=2 max_half=-1 branch=0 early=0 merged=1 dbl=0 num_uavs=1 num_samp=0 bindless_tex=1 bindless_samp=1 bindless_ibo=1 bindless_ubo=0
+max_const_offset_vec4=0 imm_count=3 imm_values: 0x3c800000 0x3f000000 0x437f0000
+local_inv_id_regid=0x00 local_inv_idx_regid=0xfc wgid=0xfc
+--- disasm ---
+Native code for unnamed CL shader a640_cs4 with blake3 0610c58ab8ef6811f0bd9b6185755250350c0f202b75b8c8f6f06eafd2f8d17d:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0x3c800000, 0x3f000000, 0x437f0000, 0xd0d0d0d0
+shl.b r0.y, r0.y, 3
+shl.b r0.z, r0.x, 3
+mov.u32u32 r1.y, 0
+nop
+add.u r1.x, r0.y, 2
+add.u r0.w, r0.z, 1
+(nop1) add.u r0.x, r0.y, r0.x
+cov.u32f32 r1.x, r1.x
+cov.u32f32 r0.w, r0.w
+(rpt1)nop
+add.f r1.x, r1.x, (0.5)
+(nop2) add.f r0.w, r0.w, (0.5)
+mul.f r1.w, r1.x, c0.x
+(nop3) mul.f r1.z, r0.w, c0.x
+(rpt2)nop
+saml.base0 (f32)(xyzw)r2.x, r1.z, r1.y, s#1, t#0
+(sy)(rpt3)mad.f32 r2.x, c0.z, (r)r2.x, c0.y
+(rpt3)cov.f32u32 r2.x, (r)r2.x
+nop
+(nop3) shlg r2.y, 8, r2.y, r2.x
+(nop3) shlg r2.z, 16, r2.z, r2.y
+(nop3) shlg r2.w, 24, r2.w, r2.z
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r2.w, r0.x, 2
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 51 instr, 25 nops, 26 non-nops, 1 mov, 6 cov, 64 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 3 full, 4 constlen
+; CL prog 1/1: 26 cat0, 7 cat1, 9 cat2, 7 cat3, 0 cat4, 1 cat5, 1 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 39 systall, 1 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 0 double_threadsize
+
+
+--- bin dwords 64 ---
+  20030001 46d00001 20030000 46d00002 00000000 204cc005 00000000 00000000 
+  20020001 42100004 20010002 42100003 00000001 42100800 00000004 200c4004 
+  00000003 200c4003 00000000 00000100 28010004 40100004 28010003 40180003 
+  10000004 40700007 10000003 40780806 00000000 00000200 c0200a0d a1481f08 
+  10019002 73840308 00000008 2004cb08 00000000 00000000 0008b008 65848c09 
+  0009b010 65850c0a 000ab018 65858c0b 00000000 00000200 00674100 c026040b 
+  00000000 03000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+wrote a640_cs4_meta.h
