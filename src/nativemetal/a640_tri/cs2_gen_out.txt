@@ -1,0 +1,42 @@
+CS2 size=128 instrlen=1 constlen=4 max_reg=0 max_half=-1 branch=0 early=0 merged=1 dbl=0 num_uavs=2 bindless_ibo=1
+local_inv_id_regid=0x00 local_inv_idx_regid=0xfc wgid=0xfc
+--- disasm ---
+Native code for unnamed CL shader a640_cs2 with blake3 fa317c2eda4b1acc2a4280f1d3f40dc70d3afd8013f82800e986fe72a86ea2c1:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0x00005a5a, 0xd0d0d0d0, 0xd0d0d0d0, 0xd0d0d0d0
+(nop3) shl.b r0.y, r0.y, 3
+(nop3) add.u r0.y, r0.y, r0.x
+(rpt2)nop
+ldib.b.untyped.1d.u32.1.imm.base0 r0.w, r0.y, 0
+(sy)(nop3) xor.b r0.w, r0.w, c0.x
+(nop3) add.u r0.w, r0.w, r0.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r0.w, r0.y, 1
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 25 instr, 18 nops, 7 non-nops, 0 mov, 0 cov, 32 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 1 full, 4 constlen
+; CL prog 1/1: 19 cat0, 0 cat1, 4 cat2, 0 cat3, 0 cat4, 0 cat5, 2 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 86 systall, 1 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 0 double_threadsize
+
+
+--- bin dwords 32 ---
+  20030001 46d80801 00000001 42180801 00000000 00000200 01618100 c0260003 
+  10000003 53f80803 00010003 42180803 00000000 00000200 01674100 c0260203 
+  00000000 03000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+wrote a640_cs2_meta.h

@@ -1,0 +1,118 @@
+=== VS ===
+size=256 sizedwords=34 instrlen=1 constlen=8
+max_reg=2 max_half_reg=-1 branchstack=0 early_preamble=0 mergedregs=1 double_threadsize=0
+attr_in=0 total_in=1 varying_in=0 sysval_in=1 writes_pos=1 pvtmem=0 shared=0
+vs_vertex_id_regid=0x00 vs_pos_regid=0x03
+outputs_count=2:
+  out[0] slot=0 regid=03 aliased=0 half=0
+  out[1] slot=1 regid=07 aliased=0 half=0
+inputs_count=1:
+  in[0] slot=9 regid=00 compmask=1 inloc=0 sysval=1 bary=0 flat=0 half=0 rasterflat=0
+const_state: max_const_offset_vec4=1 num_driver_params=0 consts_ubo=-1
+prefetch: count=0 bary_type=0 end_of_quad=0
+imm_state: count=6 values=0x55e20fd3aa40
+imm words (6): 3f266666 00000000 bf266666 3f59999a 3f000000 3e19999a
+--- disasm ---
+Native code for unnamed VERT shader a640_tex_vs with blake3 6762583399adb725d3efacb89bb3cba60bc6ebab1cc3c53d802e2f86dea56590:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+;   primitive_param            c0.x (1 vec4)
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x1)
+@const(c1.x)	0x3f266666, 0x00000000, 0xbf266666, 0x3f59999a
+@const(c2.x)	0x3f000000, 0x3e19999a, 0xd0d0d0d0, 0xd0d0d0d0
+cmps.s.eq r0.y, r0.x, 1
+cmps.s.eq r0.z, r0.x, 2
+mov.u32u32 r1.y, 0
+mov.u32u32 r1.z, 0x3f800000
+sel.b32 r0.w, c1.x, r0.y, c1.y
+sel.b32 r0.y, c1.w, r0.y, c2.x
+mov.u32u32 r2.y, 0
+mov.u32u32 r2.z, 0x3f800000
+sel.b32 r1.x, c1.x, r0.z, c1.z
+sel.b32 r2.x, c1.w, r0.z, c2.y
+sel.b32 r0.w, r0.w, r0.x, c1.z
+sel.b32 r1.w, r0.y, r0.x, c2.y
+end
+nop
+nop
+nop
+nop
+; VERT: outputs: r0.w (VARYING_SLOT_POS) r1.w (VARYING_SLOT_COL0)
+; VERT: inputs: r0.x (SYSTEM_VALUE_VERTEX_ID slot=9 cm=1,il=0,b=0)
+; VERT prog 1/1: 13 instr, 0 nops, 13 non-nops, 4 mov, 0 cov, 34 dwords
+; VERT prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 3 full, 8 constlen
+; VERT prog 1/1: 1 cat0, 4 cat1, 2 cat2, 6 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7
+; VERT prog 1/1: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops
+; VERT prog 1/1: 16 max_waves, 0 double_threadsize
+; pos: r0.w
+
+
+--- bin dwords ---
+  20010000 42b40001 20020000 42b40002 00000000 204cc005 3f800000 204cc006 
+  10051004 64808003 10081007 64808001 00000000 204cc009 3f800000 204cc00a 
+  10061004 64810004 10091007 64810008 10060003 64800003 10090001 64800007 
+  00000000 03000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+=== FS ===
+size=128 sizedwords=32 instrlen=1 constlen=0
+max_reg=1 max_half_reg=-1 branchstack=0 early_preamble=0 mergedregs=1 double_threadsize=1
+attr_in=0 total_in=2 varying_in=4 sysval_in=2 writes_pos=0 pvtmem=0 shared=0
+vs_vertex_id_regid=0xfc vs_pos_regid=0xfc
+fs_mrt[0] slot=4 regid=02 aliased=0 half=0
+outputs_count=1:
+  out[0] slot=4 regid=02 aliased=0 half=0
+inputs_count=2:
+  in[0] slot=1 regid=fc compmask=3 inloc=0 sysval=0 bary=1 flat=0 half=0 rasterflat=1
+  in[1] slot=59 regid=00 compmask=3 inloc=0 sysval=1 bary=0 flat=0 half=0 rasterflat=0
+const_state: max_const_offset_vec4=0 num_driver_params=0 consts_ubo=-1
+prefetch: count=1 bary_type=0 end_of_quad=0
+  prefetch[0]: src=0 samp=0 tex=0 dst=2 wrmask=f half=0 bindless=0 cmd=643 samp_bindless=0 tex_bindless=0
+imm_state: count=0 values=(nil)
+--- disasm ---
+Native code for unnamed FRAG shader a640_tex_fs with blake3 f43c5e569ac0442c08f19a46990c57d2e50c4302b26e6b1616445e8cb663ccf7:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x3)
+@tex(r0.z)	src=0, bindless=0, samp=0, tex=0, wrmask=0xf, opc=sam
+bary.f (ei)r63.x, 0, r0.x
+(sy)end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; FRAG: outputs: r0.z (FRAG_RESULT_DATA0)
+; FRAG: inputs: r63.x (VARYING_SLOT_COL0 slot=1 cm=3,il=0,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=59 cm=3,il=0,b=0)
+; FRAG prog 2/1: 2 instr, 0 nops, 2 non-nops, 0 mov, 0 cov, 32 dwords
+; FRAG prog 2/1: 0 last-baryf, 0 last-helper, 0 half, 2 full, 0 constlen
+; FRAG prog 2/1: 1 cat0, 0 cat1, 1 cat2, 0 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7
+; FRAG prog 2/1: 0 sstall, 0 (ss), 0 systall, 1 (sy), 0 loops
+; FRAG prog 2/1: 16 max_waves, 1 double_threadsize
+; pos (ij_pixel): r0.x
+; data0: r0.z
+
+
+--- bin dwords ---
+  00002000 473080fc 00000000 13000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+wrote a640_tex_meta.h

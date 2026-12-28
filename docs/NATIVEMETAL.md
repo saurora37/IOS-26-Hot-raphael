@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-28 已实机打通 Stage 1a / 1b / 1c。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-28/29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -88,8 +88,84 @@ SWEET GPU: bring-up done, GPU ready in 284 ms (pool 0x108400000)
 
 产物（本地测试机）：`log398.txt`、`ring398.bin`（4,198,498 B）、`dump_slots_398.bin`（426,079 B）、`slot0_398.png`、`fetched/auto398_summary.txt`、`fetched/auto398_done.txt`。
 
+## Stage 1d：A640 3D 纹理采样（实机 PASS）
+
+目标：在 Stage 1c varying 三角形基础上，打通完整纹理采样链路：**TEX_DATA + TEX_DESC + TEX_SAMP → FS1 `@tex(r0.z)` prefetch 与 FS2 显式 `saml` 两条路径 → RGBA8 四象限精确采样**。
+
+### 源码与补丁
+
+- 生成器：`src/nativemetal/a640_tri/gen_a640_tex.c`、`gen_a640_tex2.c`（Mesa NIR/IR3），产出 `a640_tex_meta.h`、`a640_tex2_meta.h`、`tex_vs.ir3` / `tex_fs.ir3` / `tex2_vs.ir3` / `tex2_fs.ir3`、`tex_gen_out.txt`、`tex2_gen_out.txt`。
+- IB：`tex_ib.cpp` 产出 `tex.ib`、`tex2.ib`，导出 `tex_ib_data.h`、`tex_desc_data.h`。
+- GPU 池布局：`TEX_DATA 0x1C60000`、`TEX_DESC 0x1C64000`、`TEX_SAMP 0x1C64100`。
+- 补丁链：`patches/0365-sweet-gpu-a640-tex.patch` ～ `patches/0369-sweet-gpu-a640-tex-sampler-cfg.patch`。
+- **关键踩坑（0369）**：FS 的 `SP_PS_CONFIG` 之前只写 `enabled=true`，`NTEX/NSAMP=0`，着色器采样全 0；0369 改为 `NTEX=1, NSAMP=1`（`0369-sweet-gpu-a640-tex-sampler-cfg.patch`，1,724 B，sha256 `cda3cef1f04efdfcb3d5f47499181244e0ca69a6dc017cefa07fd41eb3b1f09b`），采样才正确。
+
+### CI 与实机结果
+
+- xnu run 339 SUCCESS → release `xnu-339`：`kernel.development.sweet` 21,987,144 B，md5 `b82d0ee2fb546eb9c06d2a5a32cac835`。
+- 镜像：`shim-403-a640tex-auto300.img` 75,714,560 B，md5 `a79c2ebe87094b154ed8e04e289db933`（prod md5 `f0b9fe226b49ece69f694b19cecfe1a0`），基模板 `shim-392-sweetshot.img`，cmdline 加 `a640smoke=1`。
+- `log403.txt`（8278 行）：
+
+```text
+A640SMOKE: tex rc=0 rendered=882 quad=331/331/110/110 unexpected=0 center=0xffffffff dw0=0xa5a5a5a5 PASS
+A640SMOKE: tex2 rc=0 rendered=882 quad=331/331/110/110 unexpected=0 center=0xffffffff dw0=0xa5a5a5a5 PASS (direct SAML FS, no prefetch)
+SWEET GPU: bring-up done, GPU ready in 286 ms (pool 0x108400000)
+```
+
+全程无 TIMEOUT / smmu fsr / GPU hang；copy/clear/tri/vary/tex/tex2 全 PASS。结论：FS1 prefetch 与 FS2 显式 saml 两条纹理路径实机打通，Stage 1d PASS。
+
+## Stage 1e：A640 compute smoke（实机 PASS）
+
+目标：验证 A640 CS（compute shader）最小链路：8×8 workgroup，读 `local_invocation_id` → `idx=y*8+x`，用 STG 32-bit 写 64 项 `0xC0DE0000|idx` 到固定 IOVA `0x11C66000`（无 descriptor/SSBO）。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs.c`：Mesa IR3 生成 32-dword CS（`a640_cs_meta.h`：`instrlen=1`、`constlen=4`、`local_id_regid=0x00`、`wgid_regid=0xfc`）。
+- `src/nativemetal/a640_tri/cs_ib.cpp`：生成 75-dword compute IB（`cs.ib`、`cs_ib_data.h`）。
+- 关键状态：`SP_CS_CONFIG=0x100`、`SP_CS_CNTL_0=0x80000100`、`SP_CS_INSTR_SIZE=1`、`SP_CS_BASE=0x11C67000`、`SP_CS_CNTL_1=1`、`SP_CS_CONST_CONFIG_0=0x00fcfcfc`、`SP_CS_WGE_CNTL=0xfc`、`NDRANGE=0x701f`、`CP_EXEC_CS {0,1,1,1}`、常量 c0 `{0x11C66000,0xC0DE0000,...}`；收尾 `CP_WAIT_FOR_IDLE` + `CACHE_FLUSH_TS`。
+- 内核补丁：`patches/0370-sweet-gpu-a640-compute-smoke.patch`（4,078 B，sha256 `52f2d19a17a11ce91755d6d4d4e55a6ea6802d5016172500453fd2227f1adc0e`）；开机自检 `A640SMOKE: cs`。
+
+### CI 与实机结果
+
+- xnu run 347 SUCCESS → `kernel.development.sweet` 21,987,240 B，md5 `d9005d57c4b9f462ef7ad72dad6e9390`。
+- 镜像：`shim-404-a640cs-auto300.img` 75,714,560 B，md5 `5dc162cf178c540e47aef43c2db80117`（prod md5 `393c5b1d811f5c7b4d80ba9467c84381`）。
+- `log404.txt`（3358 行）：
+
+```text
+A640SMOKE: cs rc=0 bad=0/64 first=0xffffffff got=0x00000000 want=0x00000000 tail_bad=0/64 dw0=0xc0de0000 dw63=0xc0de003f PASS (want 64 x 0xc0de0000|idx STG, tail untouched)
+SWEET GPU: bring-up done, GPU ready in 286 ms (pool 0x108200000)
+```
+
+copy/clear/tri/vary/tex/tex2 保持 PASS，无 TIMEOUT / smmu fsr / GPU hang。Stage 1e PASS。
+
+## Stage 1f：A640 compute bindless SSBO descriptor（实机 PASS）
+
+目标：验证 A640 compute shader 的 bindless descriptor 路径（SSBO）：2 个 buffer descriptor，`out[i] = (in[i] ^ 0x5A5A) + i`（8×8 workgroup，64 项）。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs2.c`：NIR builder 用 `nir_bindless_resource_ir3(..., desc_set=0)` 取 buffer 0/1，`nir_load_ssbo` / `nir_store_ssbo`；反汇编确认生成 `ldib.b.untyped.1d.u32.1.imm.base0` 与 `stib.b.untyped.1d.u32.1.imm.base0`（`base0` 即描述符索引）；`a640_cs2_meta.h`：`num_uavs=2`、`bindless_ibo=1`、`instrlen=1`、`constlen=4`、`local_id_regid=0x00`、`wgid_regid=0xfc`、32 dwords。详见 `cs2_gen_out.txt`。
+- `src/nativemetal/a640_tri/cs2_ib.cpp`：生成 83-dword IB（`cs2.ib`、`cs2_ib_data.h`）。
+- 池内布局：输入 `0x1C68000`、输出 `0x1C68400`、描述符表 `0x1C68800`（2×64 B）、CS `0x1C68C00`。
+  - 描述符：`d0=0x12C0A880`（`TILE6_LINEAR | SWAP WZYX | FMT6_32_UINT(75) | SWIZ X,Y,Z,ONE`）、`d1=0x40`（WIDTH=64）、`d2=0x80000010`（`STRUCTSIZETEXELS=1 | TYPE=A6XX_TEX_BUFFER(4)`）、`d4=base_iova`；输入/输出各一份，`d4` 分别指向 `0x11C68000` / `0x11C68400`。
+- 关键状态：`SP_CS_CONFIG=0x00800104`（`ENABLED | BINDLESS_UAV(bit2) | NUAV=2(bits22-28)`）；`SP_CS_BINDLESS_BASE[0]`（0xa9e8）与镜像 `HLSQ_CS_BINDLESS_BASE[0]`（0xb9c0/0xb9c1）写 `0x11C68803`（`BINDLESS_DESCRIPTOR_64B`）；第二次 `SP_UPDATE_CNTL=0x3e60`（含 `cs_bindless=0x1f`）；常量 c0=`0x5A5A`。
+- 内核补丁：`patches/0371-sweet-gpu-a640-compute-ssbo.patch`（5,143 B，sha256 `232d053eabb1f6f68b99faf42e985e27453c824009a9d19c4b19403c34271406`）；已推上游 `saurora37/IOS-26-Hot` `ci/sb16` commit `b49653ff641afb6a9c8a7a09d0f40ef21dc8a34f`；开机自检 `A640SMOKE: cs2`。
+
+### CI 与实机结果
+
+- xnu run 350 SUCCESS → `kernel.development.sweet` 22,003,792 B，md5 `40830446b499f04c464e38d89358283e`。
+- 镜像：`shim-405-a640cs2-auto300.img` 75,730,944 B，md5 `d2a5f400465714e7db3356dd0df2c83f`（prod md5 `67df0c04f28963764d6bfb8a67876800`）。
+- `log405.txt`：
+
+```text
+A640SMOKE: cs2 rc=0 bad=0/64 first=4294967295 got=0x00000000 want=0x00000000 tail_bad=0/64 dw0=0x12345a5a dw63=0x12345aa4 PASS (bindless SSBO ldib/stib, 2 descriptors)
+SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
+```
+
+验证 `dw0=(0x12340000^0x5A5A)=0x12345a5a`、`dw63=((0x1234003F^0x5A5A)+63)=0x12345aa4`，后 64 项尾部仍 `0xA5A5A5A5`（tail_bad=0/64）。copy/clear/tri/vary/tex/tex2/cs 全部保持 PASS，无 TIMEOUT / smmu fsr / GPU hang。Stage 1f PASS：A640 compute 的 SSBO + bindless descriptor 读写链路实机打通。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c 已依次实机验证 A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值三角形；NativeMetal A640 最小 3D 链路打通。
-- 下一步（Stage 1d）：纹理采样 / UBO 或 compute 小项，随后再评估 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配。
+- Stage 1a/1b/1c/1d/1e/1f 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO descriptor（ldib/stib 2 descriptors）。A640 最小 3D + compute 链路全部打通。
+- 下一步：UBO/常量与更多 descriptor 类型（image/采样器 bindless）、compute local memory/barrier、以及 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估；随后再决定 NativeMetal backend 接入生产镜像的路径。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。

@@ -1,0 +1,13 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -534,8 +534,8 @@
+ };
+ 
+ /* ---- 0365: Stage 1d texture-sampled triangle (64x64 RGBA8 linear, nearest/clamp) ---- */
+-#define A640_TEX_VS_OFF	0x1C5C000ULL
+-#define A640_TEX_FS_OFF	0x1C5C800ULL
++#define A640_TEX_VS_OFF	0x1C50000ULL
++#define A640_TEX_FS_OFF	0x1C58000ULL
+ #define A640_TEX2_FS_OFF	0x1C5D000ULL	/* FS2: direct SAML, no prefetch */
+ #define A640_TEX_DATA_OFF	0x1C60000ULL	/* 64x64 RGBA8 = 0x4000 bytes */
+ #define A640_TEX_DESC_OFF	0x1C64000ULL	/* 16 dwords = 64 bytes */
