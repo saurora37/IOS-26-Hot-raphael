@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+#include "a640_pm4.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "pm4_a740/mesa_a740_regs.hpp"
+
+namespace a640 {
+
+static inline uint32_t pm4_parity(uint32_t v) {
+    return (0x9669u >> (0xfu & (v ^ (v >> 4) ^ (v >> 8) ^ (v >> 12) ^ (v >> 16) ^ (v >> 20) ^
+                                 (v >> 24) ^ (v >> 28)))) & 1u;
+}
+
+uint32_t pkt4_header(uint32_t reg, uint32_t count) {
+    return 0x40000000u | count | (pm4_parity(count) << 7) | ((reg & 0x3ffffu) << 8) |
+           (pm4_parity(reg) << 27);
+}
+
+uint32_t pkt7_header(uint32_t op, uint32_t count) {
+    return 0x70000000u | count | (pm4_parity(count) << 15) | ((op & 0x7fu) << 16) |
+           (pm4_parity(op) << 23);
+}
+
+void Ib::pkt4(uint32_t reg, uint32_t value) {
+    words.push_back(pkt4_header(reg, 1));
+    words.push_back(value);
+}
+
+void Ib::pkt4_multi(uint32_t reg, std::initializer_list<uint32_t> values) {
+    words.push_back(pkt4_header(reg, static_cast<uint32_t>(values.size())));
+    for (uint32_t v : values) words.push_back(v);
+}
+
+void Ib::pkt7(uint32_t op, std::initializer_list<uint32_t> values) {
+    words.push_back(pkt7_header(op, static_cast<uint32_t>(values.size())));
+    for (uint32_t v : values) words.push_back(v);
+}
+
+// The A640 state Turnip writes before any 2D work (tu6_init_hw + device magic
+// registers), captured verbatim from sweet_a6xx.c blit_init[] (a6_blit_ib).
+static const uint32_t kBlitInit[][2] = {
+    {0x9804, 0x1f}, {0x9805, 1}, {0xa0f8, 1}, {0xb600, 0x8000}, {0x8600, 0},
+    {0xae03, 0x420}, {0xae00, 0}, {0xbe04, 0}, {0x9600, 0x2000000}, {0x0e12, 1},
+    {0x8e01, 1}, {0x8e04, 0x4100000}, {0xae04, 0}, {0xae0f, 0x3f}, {0xb605, 0x44},
+    {0xbe00, 0x80}, {0xbe01, 0}, {0xab20, 0}, {0xb182, 0}, {0xbb11, 0}, {0xa9a8, 0},
+    {0xab00, 5}, {0xa009, 3}, {0x8811, 0x10}, {0x8110, 0}, {0x8818, 0}, {0x8819, 0},
+    {0x881a, 0}, {0x881b, 0}, {0x881c, 0}, {0x881d, 0}, {0x881e, 0}, {0x88f0, 0},
+    {0x9236, 0}, {0x9300, 0}, {0x9306, 1}, {0xb183, 0}, {0x80af, 0}, {0x8099, 0},
+    {0x980a, 0}, {0x9210, 0}, {0x9211, 0}, {0x9602, 0}, {0x9e72, 0}, {0xb309, 0xa2},
+    {0xb986, 0xfc}, {0xa007, 0}, {0x8864, 0}, {0xb800, 0x102},
+    {0x8e07, 0x10000000}, // RB_CCU_CNTL: sysmem, full CCU
+};
+
+static constexpr uint32_t kEvCacheFlushTs = 0x04;
+static constexpr uint32_t kEvPcCcuInvalidateColor = 0x19;
+static constexpr uint32_t kEvPcCcuFlushDepthTs = 0x1c;
+static constexpr uint32_t kEvPcCcuFlushColorTs = 0x1d;
+static constexpr uint32_t kEvCacheInvalidate = 0x31;
+
+static void emit_ev(Ib &ib, uint32_t ev) {
+    ib.words.push_back(pkt7_header(CP_EVENT_WRITE, 1));
+    ib.words.push_back(ev);
+}
+
+static void emit_ev_ts(Ib &ib, uint32_t ev, uint64_t ts_iova) {
+    ib.words.push_back(pkt7_header(CP_EVENT_WRITE, 4));
+    ib.words.push_back(ev);
+    ib.words.push_back(static_cast<uint32_t>(ts_iova));
+    ib.words.push_back(static_cast<uint32_t>(ts_iova >> 32));
+    ib.words.push_back(0);
+}
+
+static void emit_reg_raw(Ib &ib, uint32_t reg, uint32_t value) {
+    ib.words.push_back(pkt4_header(reg, 1));
+    ib.words.push_back(value);
+}
+
+void emit_r2d_init(Ib &ib, uint64_t scratch_iova) {
+    const uint64_t border = scratch_iova + 0x800;
+    const uint64_t ts = scratch_iova + 0x900;
+
+    emit_ev(ib, kEvCacheInvalidate);
+    emit_reg_raw(ib, 0xbb08, 0xfffff); // SP_UPDATE_CNTL
+    ib.words.push_back(pkt7_header(CP_WAIT_FOR_IDLE, 0));
+    for (const auto &r : kBlitInit) emit_reg_raw(ib, r[0], r[1]);
+    ib.pkt4_multi(REG_A6XX_TPL1_GFX_BORDER_COLOR_BASE,
+                  {static_cast<uint32_t>(border), static_cast<uint32_t>(border >> 32)});
+    ib.pkt4_multi(REG_A6XX_TPL1_CS_BORDER_COLOR_BASE,
+                  {static_cast<uint32_t>(border), static_cast<uint32_t>(border >> 32)});
+    emit_ev_ts(ib, kEvPcCcuFlushColorTs, ts);
+    emit_ev(ib, kEvPcCcuInvalidateColor);
+    emit_ev(ib, kEvCacheInvalidate);
+    ib.words.push_back(pkt7_header(CP_WAIT_FOR_IDLE, 0));
+}
+
+static bool valid_r2d_buffer(const Buffer &b, uint32_t width, uint32_t height) {
+    if (!b.iova || b.iova & 0x3f) return false;
+    if (b.pitch < width * 4 || (b.pitch & 0x3f)) return false;
+    if (static_cast<uint64_t>(b.pitch) * height > b.bytes) return false;
+    return true;
+}
+
+static void emit_r2d_finish(Ib &ib, uint64_t scratch_iova) {
+    const uint64_t ts = scratch_iova + 0x900;
+    emit_ev_ts(ib, kEvPcCcuFlushColorTs, ts);
+    emit_ev_ts(ib, kEvPcCcuFlushDepthTs, ts);
+    emit_ev_ts(ib, kEvCacheFlushTs, ts);
+}
+
+void emit_blit(Ib &ib, const BlitDesc &d) {
+    if (!valid_r2d_buffer(d.src, d.src_w, d.src_h) || !valid_r2d_buffer(d.dst, d.dst_w, d.dst_h)) return;
+
+    const uint32_t cntl = 0x00f03000u; // FMT6_8_8_8_8_UNORM, MASK=0xf, R2D_UNORM8
+    ib.pkt4(REG_A6XX_RB_A2D_PIXEL_CNTL, d.blend ? 0x3809c181u : 0u);
+    ib.pkt4(REG_A6XX_RB_A2D_BLT_CNTL, cntl);
+    ib.pkt4(REG_A6XX_GRAS_A2D_BLT_CNTL, cntl);
+    ib.pkt4(REG_A6XX_SP_A2D_OUTPUT_INFO, 0xf180u);
+    ib.pkt4_multi(REG_A6XX_GRAS_A2D_DEST_TL,
+                  {d.dst_w ? 0u | (0u << 16) : 0u, ((d.dst_w - 1) & 0xffffu) | (((d.dst_h - 1) & 0xffffu) << 16)});
+    ib.pkt4_multi(REG_A6XX_GRAS_A2D_SRC_XMIN,
+                  {0u, ((d.src_w - 1) & 0xffffffu) << 8, 0u, ((d.src_h - 1) & 0xffffffu) << 8});
+    ib.pkt4_multi(REG_A6XX_TPL1_A2D_SRC_TEXTURE_INFO,
+                  {0x00500430u | (d.filter ? 0x10000u : 0u),
+                   d.src_w | (d.src_h << 15),
+                   static_cast<uint32_t>(d.src.iova),
+                   static_cast<uint32_t>(d.src.iova >> 32),
+                   d.src.pitch << 3});
+    ib.pkt4_multi(REG_A6XX_TPL1_A2D_SRC_TEXTURE_FLAG_BASE,
+                  {static_cast<uint32_t>(d.src.iova), static_cast<uint32_t>(d.src.iova >> 32), 0u});
+    ib.pkt4_multi(REG_A6XX_RB_A2D_DEST_BUFFER_INFO,
+                  {0x430u, static_cast<uint32_t>(d.dst.iova), static_cast<uint32_t>(d.dst.iova >> 32),
+                   d.dst.pitch >> 6});
+    ib.pkt4_multi(REG_A6XX_RB_A2D_DEST_FLAG_BUFFER_BASE,
+                  {static_cast<uint32_t>(d.dst.iova), static_cast<uint32_t>(d.dst.iova >> 32), 0u});
+    ib.pkt7(CP_BLIT, {3u}); // BLIT_OP_SCALE
+    emit_r2d_finish(ib, d.scratch_iova);
+}
+
+bool emit_solid_clear(Ib &ib, const ClearDesc &d) {
+    if (!valid_r2d_buffer(d.dst, d.width, d.height)) return false;
+    if (d.width == 0 || d.height == 0 || d.width > 16384 || d.height > 16384) return false;
+
+    const uint32_t cntl = 0x00f03080u; // same as r2d 8888 + SOLID_COLOR (bit7)
+    ib.pkt4(REG_A6XX_RB_A2D_PIXEL_CNTL, 0u);
+    ib.pkt4(REG_A6XX_RB_A2D_BLT_CNTL, cntl);
+    ib.pkt4(REG_A6XX_GRAS_A2D_BLT_CNTL, cntl);
+    ib.pkt4(REG_A6XX_SP_A2D_OUTPUT_INFO, 0xf180u);
+    ib.pkt4_multi(REG_A6XX_GRAS_A2D_DEST_TL,
+                  {0u, ((d.width - 1) & 0xffffu) | (((d.height - 1) & 0xffffu) << 16)});
+    ib.pkt4_multi(REG_A6XX_RB_A2D_DEST_BUFFER_INFO,
+                  {0x430u, static_cast<uint32_t>(d.dst.iova), static_cast<uint32_t>(d.dst.iova >> 32),
+                   d.dst.pitch >> 6});
+    ib.pkt4_multi(REG_A6XX_RB_A2D_DEST_FLAG_BUFFER_BASE,
+                  {static_cast<uint32_t>(d.dst.iova), static_cast<uint32_t>(d.dst.iova >> 32), 0u});
+    // For FMT6_8_8_8_8_UNORM the A2D clear color is four scalar dwords R,G,B,A.
+    ib.pkt4_multi(REG_A6XX_RB_A2D_CLEAR_COLOR_DW0,
+                  {d.rgba & 0xffu, (d.rgba >> 8) & 0xffu, (d.rgba >> 16) & 0xffu, (d.rgba >> 24) & 0xffu});
+    ib.pkt7(CP_BLIT, {3u}); // BLIT_OP_SCALE + SOLID_COLOR (A640 hangs on op=0 FILL)
+    emit_r2d_finish(ib, d.scratch_iova);
+    return true;
+}
+
+std::vector<uint32_t> build_copy_ib(const BlitDesc &d) {
+    Ib ib;
+    emit_r2d_init(ib, d.scratch_iova);
+    emit_blit(ib, d);
+    return ib.words;
+}
+
+std::vector<uint32_t> build_clear_ib(const ClearDesc &d) {
+    Ib ib;
+    emit_r2d_init(ib, d.scratch_iova);
+    emit_solid_clear(ib, d);
+    return ib.words;
+}
+
+bool validate_ib(const std::vector<uint32_t> &w, std::string &err) {
+    size_t i = 0;
+    uint32_t pkts = 0;
+    while (i < w.size()) {
+        const uint32_t h = w[i];
+        const uint32_t type = h >> 28; // 4 = pkt4, 7 = pkt7
+        if (type != 4 && type != 7) { err = "non-pkt4/7 packet in smoke IB at " + std::to_string(i); return false; }
+        uint32_t count = 0;
+        if (type == 7) {
+            count = h & 0x7fffu; // bits 0..14, bit15 = count parity
+        } else { // type 4
+            count = h & 0x7fu;   // bits 0..6, bit7 = count parity
+        }
+        size_t total = 1u + count;
+        if (i + total > w.size()) { err = "truncated packet at " + std::to_string(i); return false; }
+        if (type == 7) {
+            // pkt7: count parity at bit 15, op at 16..22, op parity at bit 23
+            uint32_t want_c = pm4_parity(count);
+            if (((h >> 15) & 1u) != want_c) { err = "pkt7 count parity bad at " + std::to_string(i); return false; }
+            uint32_t op = (h >> 16) & 0x7fu;
+            if (((h >> 23) & 1u) != pm4_parity(op)) { err = "pkt7 op parity bad at " + std::to_string(i); return false; }
+        } else {
+            // pkt4: count parity at bit 7, reg at 8..25, reg parity at bit 27
+            if (((h >> 7) & 1u) != pm4_parity(count)) { err = "pkt4 count parity bad at " + std::to_string(i); return false; }
+            uint32_t reg = (h >> 8) & 0x3ffffu;
+            if (((h >> 27) & 1u) != pm4_parity(reg)) { err = "pkt4 reg parity bad at " + std::to_string(i); return false; }
+        }
+        i += total;
+        ++pkts;
+    }
+    if (i != w.size()) { err = "packet walk did not land on end"; return false; }
+    if (pkts == 0) { err = "empty IB"; return false; }
+    return true;
+}
+
+} // namespace a640

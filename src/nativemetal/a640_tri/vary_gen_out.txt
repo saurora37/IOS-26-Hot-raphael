@@ -1,0 +1,114 @@
+=== VS ===
+size=256 sizedwords=36 instrlen=1 constlen=8
+max_reg=3 max_half_reg=-1 branchstack=0 early_preamble=0 mergedregs=1 double_threadsize=0
+attr_in=0 total_in=1 varying_in=0 sysval_in=1 writes_pos=1 pvtmem=0 shared=0
+vs_vertex_id_regid=0x00 vs_pos_regid=0x05
+outputs_count=2:
+  out[0] slot=0 regid=05 aliased=0 half=0
+  out[1] slot=1 regid=09 aliased=0 half=0
+inputs_count=1:
+  in[0] slot=9 regid=00 compmask=1 inloc=0 sysval=1 bary=0 flat=0 half=0 rasterflat=0
+const_state: max_const_offset_vec4=1 num_driver_params=0 consts_ubo=-1
+imm_state: count=3 values=0x564903694420
+imm words (3): 3f266666 00000000 bf266666
+--- disasm ---
+Native code for unnamed VERT shader a640_vary_vs with blake3 c21e9b2a22da5177cea67f8ca8123582dd6a3859fd85bb85bb142b7b1946131a:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+;   primitive_param            c0.x (1 vec4)
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x1)
+@const(c1.x)	0x3f266666, 0x00000000, 0xbf266666, 0xd0d0d0d0
+cmps.s.eq hr0.w, r0.x, 1
+cmps.s.eq hr1.x, r0.x, 2
+cmps.s.eq hr0.z, r0.x, 0
+mov.u32u32 r3.x, 0x3f800000
+cov.u16u32 r0.w, hr0.w
+cov.u16u32 r1.x, hr1.x
+mov.u32u32 r1.w, 0
+mov.u32u32 r2.x, 0x3f800000
+sel.b32 r1.y, c1.x, r0.w, c1.y
+(rpt1)cov.u16f32 r2.z, (r)hr0.w
+cov.u16f32 r2.y, hr0.z
+sel.b32 r1.z, c1.x, r1.x, c1.z
+sel.b32 r1.y, r1.y, r0.x, c1.z
+end
+nop
+nop
+nop
+nop
+; VERT: outputs: r1.y (VARYING_SLOT_POS) r2.y (VARYING_SLOT_COL0)
+; VERT: inputs: r0.x (SYSTEM_VALUE_VERTEX_ID slot=9 cm=1,il=0,b=0)
+; VERT prog 1/1: 15 instr, 0 nops, 15 non-nops, 3 mov, 5 cov, 36 dwords
+; VERT prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 4 full, 8 constlen
+; VERT prog 1/1: 1 cat0, 8 cat1, 3 cat2, 3 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7
+; VERT prog 1/1: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops
+; VERT prog 1/1: 16 max_waves, 0 double_threadsize
+; pos: r1.y
+
+
+--- bin dwords ---
+  20010000 42b44003 20020000 42b44004 20000000 42b44002 3f800000 204cc00c 
+  00000003 2008c003 00000004 2008c004 00000000 204cc007 3f800000 204cc008 
+  10051004 64818005 00000003 2008490a 00000002 20084009 10061004 64820006 
+  10060005 64800005 00000000 03000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+=== FS ===
+size=128 sizedwords=32 instrlen=1 constlen=0
+max_reg=1 max_half_reg=-1 branchstack=0 early_preamble=0 mergedregs=1 double_threadsize=1
+attr_in=0 total_in=4 varying_in=4 sysval_in=2 writes_pos=0 pvtmem=0 shared=0
+vs_vertex_id_regid=0xfc vs_pos_regid=0xfc
+fs_mrt[0] slot=4 regid=02 aliased=0 half=0
+outputs_count=1:
+  out[0] slot=4 regid=02 aliased=0 half=0
+inputs_count=2:
+  in[0] slot=1 regid=fc compmask=f inloc=0 sysval=0 bary=1 flat=0 half=0 rasterflat=1
+  in[1] slot=59 regid=00 compmask=3 inloc=0 sysval=1 bary=0 flat=0 half=0 rasterflat=0
+const_state: max_const_offset_vec4=0 num_driver_params=0 consts_ubo=-1
+imm_state: count=0 values=(nil)
+--- disasm ---
+Native code for unnamed FRAG shader a640_vary_fs with blake3 745f9a43578601ec6421f39cae7d568b7bc769e5dca1a2e459660cf9b848427d:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x3)
+(rpt3)bary.f (ei)r0.z, (r)0, r0.x
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; FRAG: outputs: r0.z (FRAG_RESULT_DATA0)
+; FRAG: inputs: r0.z (VARYING_SLOT_COL0 slot=1 cm=f,il=0,b=1) r0.x (SYSTEM_VALUE_BARYCENTRIC_PERSP_PIXEL slot=59 cm=3,il=0,b=0)
+; FRAG prog 2/1: 5 instr, 0 nops, 5 non-nops, 0 mov, 0 cov, 32 dwords
+; FRAG prog 2/1: 0 last-baryf, 0 last-helper, 0 half, 2 full, 0 constlen
+; FRAG prog 2/1: 1 cat0, 0 cat1, 4 cat2, 0 cat3, 0 cat4, 0 cat5, 0 cat6, 0 cat7
+; FRAG prog 2/1: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops
+; FRAG prog 2/1: 16 max_waves, 1 double_threadsize
+; pos (ij_pixel): r0.x
+; data0: r0.z
+
+
+--- bin dwords ---
+  00002000 47308b02 00000000 03000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+wrote a640_tri_meta.h

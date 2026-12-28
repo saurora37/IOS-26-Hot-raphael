@@ -4,7 +4,13 @@
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/0342-audio` 承载 raphael 的音频/摄像头/ADSP 用户态 CI 改动）。
 
-本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）→ 相机 HAL Phase 1（用户态 `raphael_camera_hal` + 薄 FigCapture bridge，实机后摄/前摄预览 + HEIC 拍照打通）**。
+本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）→ 相机 HAL Phase 1（用户态 `raphael_camera_hal` + 薄 FigCapture bridge，实机后摄/前摄预览 + HEIC 拍照打通）→ NativeMetal A640 实验路线 Stage 1c（RGB varying 插值三角形实机 PASS）**。
+
+## 最新状态（2026-12-28 阶段 398 · NativeMetal A640 实验路线 Stage 1c 实机 PASS）
+
+- **NativeMetal A640（实验分支，不替换 HotMetal2 生产主线）**：Stage 1c（VS 输出 RGB varying → VPC 插值 → FS `bary.f` → MRT0）在 `xnu-334`（kernel 21,970,464 B，md5 `d2e29d9a0e25fac46a9c766204e41440`）/ `shim-398-a640vary-auto300.img`（md5 `dfadc69e11d5e4c98c502ae653a9127d`）实机 PASS：`log398.txt` 中 `copy` / `clear` / `tri` / `vary` 全 PASS（`vary rc=0 rendered=882 rgb_dom=229/229/228 gray=6 center=0xff83413b`），`GPU ready in 284 ms`，无 TIMEOUT / SMMU fault / GPU hang。
+- **前置阶段**：Stage 1a（A640 PM4 copy/clear smoke）实机 PASS；Stage 1b（常量色 sysmem 三角形，修复 `PC_CCU_INVALIDATE_DEPTH` 误写 `0x1a`→`0x18`，xnu-328 / shim-397）实机 PASS；Stage 0 真实 iOS 26.5.2 metallib 前端验证 NRFV1 130/130 compute 可编译、QuartzCore explicit compute 11/11 可编译（13 条 implicit imageblock tile_* 被 `layout_explicit` 限制拒绝）。
+- **代码/文档**：详见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；补丁 [`patches/0363-sweet-gpu-a640-tri.patch`](patches/0363-sweet-gpu-a640-tri.patch)、[`patches/0364-sweet-gpu-a640-vary.patch`](patches/0364-sweet-gpu-a640-vary.patch)；源码 [`src/nativemetal/`](src/nativemetal/)（A640 PM4 emitter、Mesa NIR/IR3 VS/FS generator、IB builders）。
 
 
 
@@ -140,7 +146,7 @@
 | 电池 / 电量计 | ✅ 读数 | PM8150B FG（`0330`）；充电输入只读 |
 | Wi-Fi | 🟡 部分 | WCN3990 `shim-342ai` 实机 WPA2 keys + joined `杂鱼~杂鱼~`（57–87s）；DHCP/长期稳定性待验 |
 | **音频** | **✅ 已打通** | **shim-264 clean，用户确认正常；`TIMESTAMP_PERIOD=1024`** |
-| GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；Turnip 0110 修复 shim-268 无 SMMU fault/DeviceLost；**shim-342ai `mtl2-clients` 白名单消 chronod OOM、hot-prime 38→15.7s**；tile pipeline 待做 |
+| GPU / 帧合成 | 🟡 部分（重大进展） | GPU staging 18–52 fps；白噪点带已修；Turnip 0110 修复 shim-268 无 SMMU fault/DeviceLost；**shim-342ai `mtl2-clients` 白名单消 chronod OOM、hot-prime 38→15.7s**；tile pipeline 待做；**NativeMetal A640 实验线 Stage 1c varying 三角形实机 PASS（xnu-334/shim-398，非生产主线）** |
 | 摄像头（IMX586 + S5K3T2 前摄） | 🟢 前后摄预览 + HEIC 拍照 + VCM 自动对焦 | **HAL Phase 1 实机通过（shim-381，后摄 18.5 fps / 前摄 28 fps，HEIC 3024×4032 落盘）；VCM DW9763 0358 + 0362 对焦驻停已合入；0363 32 分片预览延迟优化已出包（camera-userland-207 / shim-388）待实测；拍照 teardown、画质/FPS 待续** |
 | 蓝牙 | 🟢 链路/地址打通 | **shim-340：真实 BD_ADDR `20:f4:78:01:4b:24`、`drop=0` 稳定 2h；UI 开关/搜索目视待做** |
 | SIM 读卡 / 基带 | 🟢 SIM 读卡打通 | **shim-340：`sim_present=true/app_state=ready`、LTE UNICOM 460-01 已注册 3/4 格；通话/数据/短信待验** |
@@ -153,6 +159,10 @@
 |---|---|
 | `docs/AUDIO.md` | 音频全链路、log192 首次出声、shim-252→264 破音定位与 `TIMESTAMP_PERIOD=1024` 修复、日志判据 |
 | `docs/GPU.md` | GPU SMMU fault 证据链（log266/267）、Turnip 旧缓存根因、0110 BO-finish 锁修复、`turnip-fix` CI、shim-268 log268 验证 |
+| `docs/NATIVEMETAL.md` | NativeMetal A640 实验路线：Stage 0 真实 metallib 前端验证、Stage 1a PM4 copy/clear、Stage 1b 常量色三角形、Stage 1c RGB varying 插值三角形实机证据与寄存器/踩坑 |
+| `patches/0363-sweet-gpu-a640-tri.patch` | Stage 1b A640 3D 常量色三角形（`sweet_gpu.c`，xnu-328） |
+| `patches/0364-sweet-gpu-a640-vary.patch` | Stage 1c A640 3D RGB varying 插值三角形（`sweet_gpu.c`，xnu-334） |
+| `src/nativemetal/` | A640 PM4 emitter（`a640_pm4`）与 Mesa NIR/IR3 VS/FS + IB 生成器（`a640_tri`）源码 |
 | `docs/CAMERA.md` | IMX586 常驻相机会话、launchd 缓存坑、冷读对照、iOS 26 CMCapture 适配与 shim-325 预览验证 |
 | `docs/RADIO.md` | 蓝牙真实 BD_ADDR/NVM 优化（shim-340）与 SIM 读卡/MCFG/`cellulard` 修复实机证据 |
 | `docs/BRINGUP.md` | 显示/触摸 bring-up 顺序、黑名单与调试手法 |
