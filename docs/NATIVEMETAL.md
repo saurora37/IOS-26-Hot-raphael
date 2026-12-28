@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-28/29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -164,8 +164,35 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 验证 `dw0=(0x12340000^0x5A5A)=0x12345a5a`、`dw63=((0x1234003F^0x5A5A)+63)=0x12345aa4`，后 64 项尾部仍 `0xA5A5A5A5`（tail_bad=0/64）。copy/clear/tri/vary/tex/tex2/cs 全部保持 PASS，无 TIMEOUT / smmu fsr / GPU hang。Stage 1f PASS：A640 compute 的 SSBO + bindless descriptor 读写链路实机打通。
 
+## Stage 1g：A640 compute bindless UBO + SSBO descriptor（实机 PASS）
+
+目标：在 Stage 1f 基础上，把 UBO 加入 bindless 64B 描述符表，验证 mixed descriptor table 与 `ldc` UBO 路径：slot 0/1 为 SSBO（64×u32 in/out），slot 2 为 64B UBO 描述符（4 vec4）；`out[i] = ((in[i] ^ u.x) + u.y*3 + u.z*5 + u.w*7 + i)`（8×8 workgroup，64 项，尾部 64 项保持 sentinel）。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs3.c`：NIR builder 取 bindless SSBO 0/1 与 UBO 2，`in = nir_load_ssbo`，`u = nir_load_ubo(4x32, offset 0)`；编译器自动生成 uniform preamble（`shps/getone/shpe`，`branchstack=2`）并将 UBO 以 `ldc.4.k.imm.base0 c[a1.x], 0, 2` 拷入常量文件，同时把 `3/5/7` 立即数放在 `c8.x`（`@const(c8.x)`）。元数据 `a640_cs3_meta.h`：`num_uavs=2 bindless_ibo=1 bindless_ubo=1 instrlen=2 constlen=12 max_reg=2 branchstack=2 imm_base_vec4=8 imm_count=3 [3,5,7]`，二进制 64 dwords。
+- `src/nativemetal/a640_tri/cs3_ib.cpp`：生成 83-dword IB（`cs3.ib`、`cs3_ib_data.h`）。
+- 池内布局：输入 `0x1C6A000`、输出 `0x1C6A400`（128 dwords = 256B valid + 256B sentinel）、UBO `0x1C6A800`（64B）、描述符表 `0x1C6AC00`（3×64B = 192B）、CS `0x1C6B000`（256B）。
+  - UBO 描述符（slot 2，字节偏移 128）：`d0 = base_iova[31:0]`，`d1 = (base_iova>>32) | (SIZE_VEC4 << 17)`，`SIZE_VEC4=4`（64B）；d2..d15=0；即 `desc[32]=0x11C6A800`、`desc[33]=0x00080000`。**注意 UBO 描述符不是 SSBO 的 64B buffer descriptor 格式**。
+  - 立即数与 UBO 拷贝：`emit_imm_consts` 上传到编译器分配的 `dst_off=8`（c8..c11，`[3,5,7,0]`）；`SP_CS_CONST_CONFIG` `constlen=12` 编码为 `0x103`（低 8 位 `>>2` + ENABLED bit8）。
+- 关键状态：`SP_CS_CONFIG=0x0080010c`（在 1f 的 `BINDLESS_UAV|NUAV=2` 基础上加 `BINDLESS_UBO(bit3)`）；`SP_CS_CNTL_0=0x80004180`（`branchstack=2`、`fullregfootprint=3`、mergedregs）；`SP_CS_INSTR_SIZE=2`（按 128B 单位共 256B）；`SP_CS_BINDLESS_BASE[0]=0x11C6AC03` 与 HLSQ 镜像一致；第二次 `SP_UPDATE_CNTL=0x3e60`。
+- 内核补丁：`patches/0372-sweet-gpu-a640-ubo.patch`（6,331 B，sha256 `ea1ca36b596ff66beb051ff2b9251de8c4fb859c0a020deb568ebe3c430e4a42`）；已推上游 `saurora37/IOS-26-Hot` `ci/sb16` commit `3e0ef03486a9eea59b886eefddf97c2f268f3979`；开机自检 `A640SMOKE: cs3`。
+
+### CI 与实机结果
+
+- xnu run 355 SUCCESS → `kernel.development.sweet` 22,004,000 B，md5 `ae1573f77153785e2e35ec0bd3ac721a`。
+- 镜像：`shim-406-a640ubo-auto300.img` 75,730,944 B，md5 `aa8091078f2765b26c91a808a38782fe`（prod md5 `aa32f63744c5aeb03dc2cf9be449f000`）。
+- `log406.txt`（3346 行，末行 357.055s）：
+
+```text
+A640SMOKE: cs3 rc=0 bad=0/64 first=4294967295 got=0x00000000 want=0x00000000 tail_bad=0/64 dw0=0x47695552 dw63=0x476955ae PASS (bindless UBO ldc + SSBO ldib/stib, 3 descriptors)
+SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
+```
+
+验证 `dw0=((0x12340000^0x11111111)+0x22222222*3+0x33333333*5+0x44444444*7+0) mod 2^32=0x47695552`、`dw63=0x476955ae`；输出尾部 64 项仍为 `0xA5A5A5A5`（tail_bad=0/64）。copy/clear/tri/vary/tex/tex2/cs/cs2 全部保持 PASS，无 TIMEOUT / smmu fsr / GPU hang。Stage 1g PASS：A640 compute 的 bindless 64B 混合描述符表支持 UBO+SSBO 共存，`ldc` UBO 与 uniform preamble（`shps/getone/shpe` + `ldc.4.k`）在 A640 上实机验证通过，UBO 描述符编码与 `SP_CS_CONFIG.BINDLESS_UBO` 确认。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO descriptor（ldib/stib 2 descriptors）。A640 最小 3D + compute 链路全部打通。
-- 下一步：UBO/常量与更多 descriptor 类型（image/采样器 bindless）、compute local memory/barrier、以及 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估；随后再决定 NativeMetal backend 接入生产镜像的路径。
+- Stage 1a/1b/1c/1d/1e/1f/1g 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）。
+- 下一步：compute bindless sampled texture + sampler（独立 sampler slot，`saml.base0 ... s#/t#`）、storage image/imageblock（真实 NRFV1/QuartzCore explicit compute imageblock）、compute local memory/barrier，以及 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。

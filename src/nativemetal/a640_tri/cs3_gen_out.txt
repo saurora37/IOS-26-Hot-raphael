@@ -1,0 +1,72 @@
+CS3 size=256 instrlen=2 constlen=12 max_reg=2 max_half=-1 branch=2 early=0 merged=1 dbl=0 num_uavs=2 bindless_ibo=1 bindless_ubo=1
+max_const_offset_vec4=8 imm_count=3 imm_values: 0x00000003 0x00000005 0x00000007
+local_inv_id_regid=0x00 local_inv_idx_regid=0xfc wgid=0xfc
+--- disasm ---
+Native code for unnamed CL shader a640_cs3 with blake3 f38fec569e198ecfa7dd5328744e662e9d57df1661e3c6066ce6ff8a21796f0e:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+;   ubo_ranges                 c4.x (4 vec4)
+;   preamble                   c0.x (4 vec4)
+; ubo_state:
+;   num_enabled:      1
+;   range[0]:
+;     block:          2
+;     bindless_base:  0
+;     offset:         c4.x
+;     size:           4 vec4 (0b -> 64b)
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c8.x)	0x00000003, 0x00000005, 0x00000007, 0xd0d0d0d0
+shps #l16
+getone #l16
+ldc.offset1.3.imm.base0 r0.w, 0, 2
+mova1 a1.x, 16
+(sy)mull.u r1.z, r0.w, 3
+mull.u r1.w, r1.x, 5
+mull.u r2.x, r1.y, 7
+(rpt2)madsh.m16 r0.w, (r)c8.x, (r)r0.w, (r)r1.z
+(rpt3)nop
+stc.u32 c[0], r0.w, 1
+nop
+stc.u32 c[1], r1.x, 1
+nop
+stc.u32 c[2], r1.y, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 2
+(sy)(ss)shpe
+l16:
+(jp)(nop3) shl.b r0.y, r0.y, 3
+(nop3) add.u r0.y, r0.y, r0.x
+(rpt2)nop
+ldib.b.untyped.1d.u32.1.imm.base0 r0.w, r0.y, 0
+(sy)(nop3) xor.b r0.w, r0.w, c4.x
+(nop3) add.u r0.w, r0.w, c0.x
+(nop3) add.u r0.w, r0.w, c0.y
+(nop3) add.u r0.w, r0.w, c0.z
+(nop3) add.u r0.w, r0.w, r0.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r0.w, r0.y, 1
+end
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 37 instr, 27 nops, 10 non-nops, 0 mov, 0 cov, 64 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 3 full, 12 constlen
+; CL prog 1/1: 28 cat0, 0 cat1, 7 cat2, 0 cat3, 0 cat4, 0 cat5, 2 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 86 systall, 1 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 0 double_threadsize
+; 21 preamble-instr, 0 early-preamble
+
+
+--- bin dwords 64 ---
+  00000010 03820000 0000000f 02820000 00c7a300 c0260403 00000010 204880f5 
+  20030003 56500006 20050004 46500007 20070005 46500008 20069020 61818a03 
+  00000000 00000300 01800006 c7060000 00000000 00000000 01800008 c7060001 
+  00000000 00000000 0180000a c7060002 00c78100 c0360403 00000000 14021000 
+  20030001 4ed80801 00000001 42180801 00000000 00000200 01618100 c0260003 
+  10100003 53f80803 10000003 42180803 10010003 42180803 10020003 42180803 
+  00010003 42180803 00000000 00000200 01674100 c0260203 00000000 03000000 
+  00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+wrote a640_cs3_meta.h

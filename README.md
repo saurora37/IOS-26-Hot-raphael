@@ -4,9 +4,15 @@
 
 上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)（分支 `ci/0342-audio` 承载 raphael 的音频/摄像头/ADSP 用户态 CI 改动）。
 
-本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）→ 相机 HAL Phase 1（用户态 `raphael_camera_hal` + 薄 FigCapture bridge，实机后摄/前摄预览 + HEIC 拍照打通）→ NativeMetal A640 实验路线 Stage 1f（bindless SSBO compute 实机 PASS）**。
+本仓记录 raphael 支线的进展、补丁与工具：**显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路打通（破音修复）→ 后置 IMX586 常驻相机会话 → iOS 26 摄像头用户态适配（Camera.app 后置预览稳定出帧）→ 前摄 S5K3T2 设备层 + Camera.app 前摄预览持续出帧 → GPU SMMU fault / DeviceLost 修复（Turnip 0110）→ 相机 HAL Phase 1（用户态 `raphael_camera_hal` + 薄 FigCapture bridge，实机后摄/前摄预览 + HEIC 拍照打通）→ NativeMetal A640 实验路线 Stage 1g（bindless UBO+SSBO compute 实机 PASS）**。
 
-## 最新状态（2026-12-29 阶段 405 · NativeMetal A640 实验路线 Stage 1f 实机 PASS）
+## 最新状态（2026-12-29 阶段 406 · NativeMetal A640 实验路线 Stage 1g 实机 PASS）
+
+- **NativeMetal A640（实验分支，不替换 HotMetal2 生产主线）**：Stage 1d（A640 3D 纹理采样，`log403` `tex`/`tex2` PASS）→ Stage 1e（compute smoke，`log404` `A640SMOKE: cs ... PASS`）→ Stage 1f（compute bindless SSBO，2 descriptors，`log405` `A640SMOKE: cs2 ... PASS`）→ Stage 1g（compute bindless 64B descriptor table 混合 UBO slot 2 + SSBO slot 0/1，`ldc.4.k` + uniform preamble `shps/getone/shpe`，`log406` `A640SMOKE: cs3 rc=0 bad=0/64 ... tail_bad=0/64 dw0=0x47695552 dw63=0x476955ae PASS (bindless UBO ldc + SSBO ldib/stib, 3 descriptors)`）依次实机 PASS；内核 `xnu-355`（kernel 22,004,000 B，md5 `ae1573f77153785e2e35ec0bd3ac721a`）/ 镜像 `shim-406-a640ubo-auto300.img`（md5 `aa8091078f2765b26c91a808a38782fe`），`GPU ready in 285 ms`，无 TIMEOUT / SMMU fault / GPU hang。
+- **前置阶段**：Stage 1a/1b/1c 已完成；Stage 1d 用补丁 0365–0369（0369 修复 FS `SP_PS_CONFIG` 的 `NTEX/NSAMP` 从 0 改为 1）；Stage 1e 补丁 0370（sha256 `52f2d19a...`）；Stage 1f 补丁 0371（sha256 `232d053e...`）；Stage 1g 补丁 0372（6,331 B，sha256 `ea1ca36b...`；`SP_CS_CONFIG=0x0080010c` 增加 `BINDLESS_UBO` bit3，UBO 描述符为 `BASE_LO` + `BASE_HI|SIZE<<17`，常量文件 `constlen=12`、`branchstack=2`、`instrlen=2`）均已提交上游 `ci/sb16`。Stage 0 真实 iOS 26.5.2 metallib 前端验证 NRFV1 130/130 compute 可编译、QuartzCore explicit compute 11/11 可编译（13 条 implicit imageblock tile_* 被 `layout_explicit` 限制拒绝）。
+- **代码/文档**：详见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；补丁 `patches/0365`～`patches/0372`（含 [`patches/0372-sweet-gpu-a640-ubo.patch`](patches/0372-sweet-gpu-a640-ubo.patch)）；源码 [`src/nativemetal/a640_tri/`](src/nativemetal/a640_tri/)（含 `gen_a640_tex*.c`、`tex_ib.cpp`、`gen_a640_cs*.c`、`cs*_ib.cpp` 与生成元数据）。
+
+## 历史状态（2026-12-29 阶段 405 · NativeMetal A640 实验路线 Stage 1f 实机 PASS）
 
 - **NativeMetal A640（实验分支，不替换 HotMetal2 生产主线）**：Stage 1d（A640 3D 纹理采样，`log403` `tex`/`tex2` PASS）→ Stage 1e（compute smoke，STG 写 64 项 `0xC0DE0000|idx`，`log404` `A640SMOKE: cs ... PASS`）→ Stage 1f（compute bindless SSBO descriptor，`ldib/stib` 2 descriptors，`out[i]=(in[i]^0x5A5A)+i`，`log405` `A640SMOKE: cs2 rc=0 bad=0/64 ... dw0=0x12345a5a dw63=0x12345aa4 PASS`）依次实机 PASS；内核 `xnu-350`（kernel 22,003,792 B，md5 `40830446b499f04c464e38d89358283e`）/ 镜像 `shim-405-a640cs2-auto300.img`（md5 `d2a5f400465714e7db3356dd0df2c83f`），`GPU ready in 285 ms`，无 TIMEOUT / SMMU fault / GPU hang。
 - **前置阶段**：Stage 1a/1b/1c 已完成；Stage 1d 用补丁 0365–0369（0369 修复 FS `SP_PS_CONFIG` 的 `NTEX/NSAMP` 从 0 改为 1）；Stage 1e 补丁 0370（sha256 `52f2d19a...`）；Stage 1f 补丁 0371（sha256 `232d053e...`）。Stage 0 真实 iOS 26.5.2 metallib 前端验证 NRFV1 130/130 compute 可编译、QuartzCore explicit compute 11/11 可编译（13 条 implicit imageblock tile_* 被 `layout_explicit` 限制拒绝）。
