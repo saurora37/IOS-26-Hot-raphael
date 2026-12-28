@@ -1,0 +1,102 @@
+CS5 size=640 instrlen=5 constlen=4 max_reg=7 max_half=-1 branch=0 early=0 merged=1 dbl=0 num_uavs=1 num_samp=0 bindless_tex=0 bindless_samp=0 bindless_ibo=1 bindless_ubo=0
+max_const_offset_vec4=0 imm_count=1 imm_values: 0x3b808081
+local_inv_id_regid=0x00 local_inv_idx_regid=0xfc wgid=0xfc
+--- disasm ---
+Native code for unnamed CL shader a640_cs5 with blake3 928a11c9cb271dcce309b1e14daf2f0a92033dc5c6aa4338f1ac674ccde60ea1:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0x3b808081, 0xd0d0d0d0, 0xd0d0d0d0, 0xd0d0d0d0
+mull.u r1.z, r0.y, 5
+mull.u r1.w, r0.x, 3
+mull.u r2.x, r0.x, 7
+mull.u r2.y, r0.y, 13
+add.u r2.z, r0.x, 128
+add.u r0.w, r0.y, 16
+add.u r1.z, r1.w, r1.z
+add.u r2.x, r2.x, 11
+add.u r2.y, r2.y, 17
+add.u r4.y, r2.z, r0.y
+mull.u r6.x, r0.w, 5
+mull.u r6.z, r0.w, 13
+and.b r1.z, r1.z, 255
+and.b r2.x, r2.x, 255
+add.u r1.x, r0.y, 32
+cov.u32f32 r2.y, r2.y
+cov.u32f32 r4.y, r4.y
+add.u r6.x, r1.w, r6.x
+add.u r6.z, r6.z, 17
+cov.u32f32 r1.z, r1.z
+cov.u32f32 r2.x, r2.x
+add.u r4.z, r2.z, r0.w
+mull.u r6.y, r1.x, 5
+mull.u r6.w, r1.x, 13
+mul.f r3.y, r2.y, c0.x
+mul.f r3.z, r4.y, c0.x
+and.b r6.x, r6.x, 255
+and.b r6.z, r6.z, 255
+mul.f r2.w, r1.z, c0.x
+mul.f r3.x, r2.x, c0.x
+add.u r1.y, r0.y, 48
+cov.u32f32 r5.y, r4.z
+add.u r6.y, r1.w, r6.y
+add.u r6.w, r6.w, 17
+cov.u32f32 r6.x, r6.x
+cov.u32f32 r6.z, r6.z
+add.u r4.w, r2.z, r1.x
+stib.b.typed.2d.f32.4.imm.base0 r2.w, r0.x, 0
+mull.u r7.x, r1.y, 5
+mull.u r7.y, r1.y, 13
+and.b r6.y, r6.y, 255
+and.b r6.w, r6.w, 255
+(ss)mov.u32u32 r0.y, r0.w
+mul.f r2.w, r6.x, c0.x
+mul.f r3.y, r6.z, c0.x
+mul.f r3.z, r5.y, c0.x
+add.u r5.x, r2.z, r1.y
+cov.u32f32 r5.z, r4.w
+add.u r1.w, r1.w, r7.x
+add.u r7.y, r7.y, 17
+cov.u32f32 r6.y, r6.y
+cov.u32f32 r6.w, r6.w
+stib.b.typed.2d.f32.4.imm.base0 r2.w, r0.x, 0
+cov.u32f32 r5.w, r5.x
+and.b r1.w, r1.w, 255
+and.b r7.y, r7.y, 255
+(ss)mov.u32u32 r0.y, r1.x
+mul.f r2.w, r6.y, c0.x
+mul.f r3.y, r6.w, c0.x
+mul.f r3.z, r5.z, c0.x
+mul.f r4.x, r5.w, c0.x
+cov.u32f32 r1.w, r1.w
+cov.u32f32 r7.y, r7.y
+(rpt2)nop
+stib.b.typed.2d.f32.4.imm.base0 r2.w, r0.x, 0
+(ss)mov.u32u32 r0.y, r1.y
+mul.f r2.w, r1.w, c0.x
+mul.f r3.y, r7.y, c0.x
+mov.u32u32 r3.z, r4.x
+(rpt5)nop
+stib.b.typed.2d.f32.4.imm.base0 r2.w, r0.x, 0
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 79 instr, 9 nops, 70 non-nops, 4 mov, 13 cov, 160 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 8 full, 4 constlen
+; CL prog 1/1: 10 cat0, 17 cat1, 48 cat2, 0 cat3, 0 cat4, 0 cat5, 4 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 3 (ss), 0 systall, 0 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 0 double_threadsize
+
+
+wrote a640_cs5_meta.h

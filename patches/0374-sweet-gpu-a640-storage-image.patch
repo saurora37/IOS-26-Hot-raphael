@@ -1,0 +1,134 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -976,6 +976,78 @@
+     0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
+ };
+ 
++
++/* ---- 0374: Stage 1i compute bindless storage image 2D typed store smoke (stib.b.typed) ---- */
++#define A640_CS5_BIN_DWORDS 160u
++#define A640_CS5_INSTRLEN 5u
++#define A640_CS5_CONSTLEN 4u
++#define A640_CS5_MAX_REG 7
++#define A640_CS5_MAX_HALF_REG -1
++#define A640_CS5_BRANCHSTACK 0u
++#define A640_CS5_EARLY_PREAMBLE 0
++#define A640_CS5_MERGEDREGS 1
++#define A640_CS5_DOUBLE_THREADSIZE 0
++#define A640_CS5_LOCAL_ID_REGID 0x00u
++#define A640_CS5_WGID_REGID 0xfcu
++#define A640_CS5_NUAV 1u
++#define A640_CS5_NUM_SAMP 0
++#define A640_CS5_BINDLESS_TEX 0
++#define A640_CS5_BINDLESS_SAMP 0
++#define A640_CS5_BINDLESS_IBO 1
++#define A640_CS5_BINDLESS_UBO 0
++#define A640_CS5_IMM_BASE_VEC4 0u
++#define A640_CS5_IMM_COUNT 1u
++static const uint32_t a640_cs5_imm[] = {0x3b808081u};
++#define A640_CS5_IMG_OFF 0x1c6c000ULL
++#define A640_CS5_DESC_OFF 0x1c70000ULL
++#define A640_CS5_BIN_OFF 0x1c70400ULL
++#define A640_CS5_IMG_IOVA 0x11c6c000ULL
++#define A640_CS5_DESC_IOVA 0x11c70000ULL
++#define A640_CS5_BIN_IOVA 0x11c70400ULL
++#define A640_CS5_DESC_DWORDS 16u
++#define A640_CS5_IB_DWORDS 101u
++static const uint32_t a640_cs5_desc[] = {
++    0x0c006880u,0x00200040u,0x20008002u,0x00000004u,0x11c6c000u,0x00020000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_cs5_bin[] = {
++    0x20050001u,0x46500006u,0x20030000u,0x46500007u,0x20070000u,0x46500008u,0x200d0001u,0x46500009u,
++    0x20800000u,0x4210000au,0x20100001u,0x42100003u,0x00060007u,0x42100006u,0x200b0008u,0x42100008u,
++    0x20110009u,0x42100009u,0x0001000au,0x42100011u,0x20050003u,0x46500018u,0x200d0003u,0x4650001au,
++    0x20ff0006u,0x43900006u,0x20ff0008u,0x43900008u,0x20200001u,0x42100004u,0x00000009u,0x200c4009u,
++    0x00000011u,0x200c4011u,0x00180007u,0x42100018u,0x2011001au,0x4210001au,0x00000006u,0x200c4006u,
++    0x00000008u,0x200c4008u,0x0003000au,0x42100012u,0x20050004u,0x46500019u,0x200d0004u,0x4650001bu,
++    0x10000009u,0x4070000du,0x10000011u,0x4070000eu,0x20ff0018u,0x43900018u,0x20ff001au,0x4390001au,
++    0x10000006u,0x4070000bu,0x10000008u,0x4070000cu,0x20300001u,0x42100005u,0x00000012u,0x200c4015u,
++    0x00190007u,0x42100019u,0x2011001bu,0x4210001bu,0x00000018u,0x200c4018u,0x0000001au,0x200c401au,
++    0x0004000au,0x42100013u,0x00677b00u,0xc022000bu,0x20050005u,0x4650001cu,0x200d0005u,0x4650001du,
++    0x20ff0019u,0x43900019u,0x20ff001bu,0x4390001bu,0x00000003u,0x200cd001u,0x10000018u,0x4070000bu,
++    0x1000001au,0x4070000du,0x10000015u,0x4070000eu,0x0005000au,0x42100014u,0x00000013u,0x200c4016u,
++    0x001c0007u,0x42100007u,0x2011001du,0x4210001du,0x00000019u,0x200c4019u,0x0000001bu,0x200c401bu,
++    0x00677b00u,0xc022000bu,0x00000014u,0x200c4017u,0x20ff0007u,0x43900007u,0x20ff001du,0x4390001du,
++    0x00000004u,0x200cd001u,0x10000019u,0x4070000bu,0x1000001bu,0x4070000du,0x10000016u,0x4070000eu,
++    0x10000017u,0x40700010u,0x00000007u,0x200c4007u,0x0000001du,0x200c401du,0x00000000u,0x00000200u,
++    0x00677b00u,0xc022000bu,0x00000005u,0x200cd001u,0x10000007u,0x4070000bu,0x1000001du,0x4070000du,
++    0x00000010u,0x200cc00eu,0x00000000u,0x00000500u,0x00677b00u,0xc022000bu,0x00000000u,0x03000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_cs5_ib[] = {
++    0x70460001u,0x00000031u,0x70268000u,0x70e30001u,0x00000000u,0x48ae0401u,0x00000000u,0x40ae0f01u,
++    0x0000003fu,0x40b60501u,0x00000044u,0x48b18201u,0x00000000u,0x40a9a801u,0x00000000u,0x40ab0001u,
++    0x00000005u,0x40b18301u,0x00000000u,0x40b30901u,0x000000a2u,0x48ab2001u,0x00000000u,0x40bb0801u,
++    0x00000060u,0x40b98701u,0x00000101u,0x48a9bb01u,0x00400104u,0x40a9b001u,0x80000400u,0x40a9bc01u,
++    0x00000005u,0x40a9b301u,0x00000000u,0x48a9b402u,0x11c70400u,0x00000000u,0x40a9b601u,0x00000000u,
++    0x48a9b702u,0x00000000u,0x00000000u,0x40a9b901u,0x00000000u,0x48a9bd01u,0x00000000u,0x48a9b101u,
++    0x00000001u,0x48b99701u,0x00fcfcfcu,0x48b99801u,0x000000fcu,0x48a9e802u,0x11c70003u,0x00000000u,
++    0x40b9c002u,0x11c70003u,0x00000000u,0x40bb0801u,0x00003e60u,0x70348003u,0x01760000u,0x11c70400u,
++    0x00000000u,0x70340007u,0x00744000u,0x00000000u,0x00000000u,0x3b808081u,0x00000000u,0x00000000u,
++    0x00000000u,0x70e50001u,0x00000008u,0x40b99001u,0x0000f0ffu,0x48b99101u,0x00000040u,0x48b99201u,
++    0x00000000u,0x40b99301u,0x00000010u,0x48b99401u,0x00000000u,0x40b99501u,0x00000001u,0x40b99601u,
++    0x00000000u,0x70b30004u,0x00000000u,0x00000001u,0x00000001u,0x00000001u,0x70268000u,0x70460004u,
++    0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
++};
++
+ static void
+ a640_smoke_run(void)
+ {
+@@ -1409,6 +1481,52 @@
+ 			    cs4_out[0], cs4_out[63], cs4_pass ? "PASS" : "FAIL");
+ 			rc = cs4_rc;
+ 		}
++
++		/* ---- 0374: Stage 1i compute bindless storage image 2D typed store smoke ---- */
++		if (rc == 0) {
++			static uint8_t cs5_img[A640_SMOKE_BYTES];
++			uint32_t cs5_bad = 0, cs5_first = 0xFFFFFFFFu;
++			uint32_t cs5_got = 0, cs5_want = 0, cs5_dw0 = 0, cs5_dwlast = 0;
++			memset(cs5_img, 0x5A, sizeof(cs5_img));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_CS5_IMG_OFF), cs5_img, sizeof(cs5_img));
++			a6_write(a6_pool_pa(&gpu, A640_CS5_DESC_OFF), a640_cs5_desc, sizeof(a640_cs5_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_CS5_BIN_OFF), a640_cs5_bin, sizeof(a640_cs5_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_cs5_ib, sizeof(a640_cs5_ib));
++			int cs5_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_cs5_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_CS5_IMG_OFF), cs5_img, sizeof(cs5_img));
++			for (uint32_t y = 0; y < 64; y++) {
++				for (uint32_t x = 0; x < 64; x++) {
++					uint32_t r = (x * 3u + y * 5u) & 0xffu;
++					uint32_t g = (x * 7u + 11u) & 0xffu;
++					uint32_t b = (y * 13u + 17u) & 0xffu;
++					uint32_t a = 0x80u + ((x + y) & 0x7fu);
++					uint32_t want = r | (g << 8) | (b << 16) | (a << 24);
++					const uint8_t *q = &cs5_img[y * 0x100 + x * 4];
++					uint32_t got = (uint32_t)q[0] | ((uint32_t)q[1] << 8) |
++					    ((uint32_t)q[2] << 16) | ((uint32_t)q[3] << 24);
++					if (got != want) {
++						if (cs5_bad == 0) {
++							cs5_first = y * 64u + x;
++							cs5_got = got;
++							cs5_want = want;
++						}
++						cs5_bad++;
++					}
++				}
++			}
++			const uint8_t *q0 = &cs5_img[0];
++			const uint8_t *ql = &cs5_img[0x3ffc];
++			cs5_dw0 = (uint32_t)q0[0] | ((uint32_t)q0[1] << 8) | ((uint32_t)q0[2] << 16) | ((uint32_t)q0[3] << 24);
++			cs5_dwlast = (uint32_t)ql[0] | ((uint32_t)ql[1] << 8) | ((uint32_t)ql[2] << 16) | ((uint32_t)ql[3] << 24);
++			bool cs5_pass = cs5_rc == 0 && cs5_bad == 0;
++			a6_log("A640SMOKE: cs5 rc=%d bad=%u/4096 first=%u got=0x%08x want=0x%08x dw0=0x%08x dwlast=0x%08x %s (bindless storage image stib.b.typed 2d f32 rgba8, slot0)\n",
++			    cs5_rc, cs5_bad, cs5_first, cs5_got, cs5_want, cs5_dw0, cs5_dwlast,
++			    cs5_pass ? "PASS" : "FAIL");
++			rc = cs5_rc;
++		}
+ 	}
+ }
+ 

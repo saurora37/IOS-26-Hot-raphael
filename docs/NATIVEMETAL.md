@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -220,8 +220,34 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 观察项：本次 `log407` 在 39.548s（smoke 全部结束后、生产 HotMetal2 第一次 `GPU present stage=1` 的 stage-reuse 等待）出现一次 `stage-reuse: GPU hang or fault (fence 166, done 156, smmu fsr 0 far c07faa73cd44 fsynr0 7087b): reset`，随后 `recover: soft reset + CP init -> 0` 自动恢复；log400–406 无该记录。`cs4` 自身与 bring-up 已完成且无 fault，此现象仅在 `a640smoke=1` 诊断镜像中出现，原因（生产 stage-reuse 时序竞态或诊断 compute 状态残留）待排查；正式生产镜像不启用 `a640smoke`，不受影响。
 
+## Stage 1i：A640 compute bindless storage image 2D typed store（实机 PASS）
+
+目标：验证 compute 侧 bindless 2D 存储图像（`image2D` RGBA8 UNORM）写入，即 NativeMetal 真实相机 imageblock 写出路径 `air.write_imageblock_slice_to_texture_2d` 底层使用的 `bindless_image_store` → `stib.b.typed` 2D。slot0 为 64B A640 纹理/图像描述符（64×64 RGBA8 UNORM linear，与 Stage 1d/1h 相同编码），无 sampler / 无 SSBO。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs5.c`：workgroup 64×16×1（1024 threads，1 group），每个 invocation 用 `nir_build_bindless_image_store`（`image_dim=GLSL_SAMPLER_DIM_2D`、`format=PIPE_FORMAT_NONE`、`src_type=nir_type_float32`）写 4 个像素（y = lid.y + k*16，k=0..3），覆盖完整 64×64 图像。像素 (x,y)：`r=(x*3+y*5)&0xff`、`g=(x*7+11)&0xff`、`b=(y*13+17)&0xff`、`a=0x80+((x+y)&0x7f)`，归一化 float（byte/255，立即数 `0x3b808081`）。生成 160-dword CS5（size 640 B，instrlen=5，constlen=4，max_reg=7，max_half=-1，branchstack=0，early=0，merged=1，double_threadsize=0〔用 `IR3_SINGLE_ONLY` 固定〕，num_uavs=1，num_samp=0，bindless_tex=0，bindless_samp=0，bindless_ibo=1，bindless_ubo=0，imm_base_vec4=0，imm_count=1，local_inv_id_regid=0x00，wgid=0xfc）。反汇编 4 条 `stib.b.typed.2d.f32.4.imm.base0 r2.w, r0.x, 0`（88 instr / 160 dwords）。
+- `src/nativemetal/a640_tri/cs5_ib.cpp`：101-dword IB（`cs5.ib`、`cs5_ib_data.h`）。布局：IMG `0x1C6C000..0x1C70000`（16KB）、DESC `0x1C70000`（1×64B）、BIN `0x1C70400`（640B）；IOVA 基 `0x11C6C000/0x11C70000/0x11C70400`。slot0 描述符 dwords：`0c006880 00200040 20008002 00000004 11c6c000 00020000`（`TILE6_LINEAR|SWIZ XYZW|SWAP WZYX|FMT6_8_8_8_8_UNORM`，W=64/H=64，PITCH=256/PITCHALIGN=2，DEPTH=1）。
+- 状态：`SP_CS_CONFIG=0x00400104`（`ENABLED | BINDLESS_UAV | NUAV=1`，ntex=0/nsamp=0）、`SP_CS_CONST_CONFIG=0x101`（constlen 4）、`SP_CS_CNTL_0`（fullregfootprint=8/mergedregs/THREAD64）、`SP_CS_INSTR_SIZE=5`、`SP_CS_BINDLESS_BASE[0]=0x11C70003`；IB 重放与 Stage 1h 相同的 TPL1/SP 全局模式寄存器；`SP_CS_NDRANGE` 64×16×1 单 group（localsize x=63,y=15，globalsize 64,16,1）；`CP_EXEC_CS {0,1,1,1}`。
+- 内核补丁：`patches/0374-sweet-gpu-a640-storage-image.patch`（7,337 B，sha256 `14d95904f9dd6a84471357192b17192c0709e799e8ff781e982f960b3b67bd4a`）；已推 `saurora37/IOS-26-Hot` `ci/sb16` commit `6951e2346eab4fbe8dd7a2f2b994e191e10cb315`；新增 `A640SMOKE: cs5`，仍由 boot-arg `a640smoke=1` 门控。
+
+### CI 与实机结果
+
+- xnu run 360（run id `52373239688`）SUCCESS → `kernel.development.sweet` 22,004,296 B，md5 `c9ec704e5bc5bc924f8f9b5bf993803a`（`A640SMOKE` 11 处、`A640SMOKE: cs5` 1 处）。
+- 镜像：`shim-408-a640img-auto300.img` 75,730,944 B，md5 `9d73cb69cfe319219e439a2a847261fd`（prod md5 `b137a22d2a80e0e60973abd6e790b877`）；TWRP 5038 刷入后按 18489 块回读 md5 一致。
+- 04:13:02 重启，auto300 看门狗约 317s 回落 fastboot（04:19:11 检测到）→ watcher 04:19:13 自动 `fastboot boot rec-12.img` 进 TWRP 5037 → 04:19:57 回收完成 `log408.txt`（303,379 chars / 3449 行，末行 357.387s）、`ring408.bin`、`dump_slots_408.bin`、`slot0_408.png`、`fetched\auto408_summary.txt`、`fetched\auto408_done.txt`。
+
+```text
+[  17.951] SWEET GPU: A640SMOKE: cs5 rc=0 bad=0/4096 first=4294967295 got=0x00000000 want=0x00000000 dw0=0x80110b00 dwlast=0xfe44c4f8 PASS (bindless storage image stib.b.typed 2d f32 rgba8, slot0)
+[  17.951] SWEET GPU: bring-up done, GPU ready in 286 ms (pool 0x108200000)
+```
+
+验证期望：pixel (0,0) RGBA `(00,0b,11,80)` → `0x80110b00`；pixel (63,63) RGBA `(f8,c4,44,fe)` → `0xfe44c4f8`；全部 4096 像素逐字节一致（`bad=0/4096`），无 TIMEOUT。copy/clear/tri/vary/tex/tex2/cs/cs2/cs3/cs4 全部保持 PASS。Stage 1i PASS：A640 compute bindless 64B 描述符表支持 2D RGBA8 存储图像 `stib.b.typed` 浮点→UNORM 写入，`SP_CS_CONFIG` 的 `NUAV=1/BINDLESS_UAV`（ntex=0/nsamp=0）配置确认；该指令路径正是 NativeMetal `write_imageblock_slice_to_texture_2d`（`bindless_image_store` 2D，`src_type=float32`）的底层形态。
+
+健康观察：`log408` 无 TIMEOUT / SMMU fault / stage-reuse / GPU hang / reset；`log407` 在 39.548s 出现的单次生产 stage-reuse reset 在本次未复现（408 同开 `a640smoke=1`，cs4/cs5 均正常）。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f/1g/1h 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）。
-- 下一步：storage image/imageblock（真实 NRFV1/QuartzCore explicit compute imageblock）、compute local memory/barrier、NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估；并排查 log407 39.5s 生产 stage-reuse reset 是否与诊断 compute 状态残留或生产时序竞态有关。
+- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）。
+- 下一步：compute 本地/共享内存 + workgroup barrier（imageblock 使用 shared memory 与 `bar.sync`）、NativeMetal explicit compute imageblock 路径（`air.imageblock_data` + `write_imageblock_slice_to_texture_2d`，需要 `__nm_buf_va_table` 的 imageblock 参数 UBO + shared memory）、compute storage image load/atomic；NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。
