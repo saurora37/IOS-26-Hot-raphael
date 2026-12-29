@@ -1,0 +1,48 @@
+Native code for unnamed CL shader nm_ib_e3d with blake3 223499be1a0d65de433e41b74b9ba8fc53798f75f15055e8b8e4f69fc98fd371:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0x3f800000, 0xbf800000, 0x00000000, 0xd0d0d0d0
+(rpt1)cmps.u.lt hr1.z, (r)r0.x, 8
+cmps.u.lt r1.y, r0.y, 12
+mov.u32u32 r2.x, 0
+cov.u16u32 r1.x, hr1.z
+sub.u hr5.x, h(1), hr1.w
+cov.u16u32 r2.y, hr1.w
+or.b r2.w, hr1.w, hr1.z
+sel.b32 r1.w, c0.x, r1.y, c0.y
+sel.b32 r1.z, c0.x, r1.x, c0.y
+(nop1) and.b r3.x, hr1.z, hr5.x
+sel.b32 r3.w, c0.z, r2.w, r1.w
+sel.b32 r3.y, r1.z, r2.y, c0.z
+(nop3) sel.b32 r3.z, r1.w, r3.x, c0.z
+(rpt2)nop
+saml.3d.base0 (f32)(xyzw)r4.x, r3.y, r2.x, s#0, t#1
+(sy)stib.b.typed.2d.f32.4.imm.base0 r4.x, r0.x, 2
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 24 instr, 7 nops, 17 non-nops, 1 mov, 2 cov, 64 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 5 full, 4 constlen
+; CL prog 1/1: 8 cat0, 3 cat1, 6 cat2, 5 cat3, 0 cat4, 1 cat5, 1 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 39 systall, 1 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 1 double_threadsize
+

@@ -1,0 +1,44 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e3f
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_int: 0x21
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    con 32     %0 = load_const (0x00000000)
+    div 32x3   %1 = @load_local_invocation_id
+    con 32     %2 = load_const (0x00000008)
+    div 1      %3 = ult %1.x, %2 (0x8)
+    con 32     %4 = load_const (0x00000002)
+    div 32     %5 = ishl %1.y, %4 (0x2)
+                    // succs: b1 b2
+    if %3 {
+        div block b1:       // preds: b0
+        con 32     %6 = @bindless_resource_ir3 (%0 (0x0)) (desc_set=0)
+        div 32     %7 = @load_ssbo (%6, %5) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                        // succs: b3
+    } else {
+        div block b2:       // preds: b0
+        con 32     %8 = load_const (0x00000001 = 0.000000)
+        con 32     %9 = @bindless_resource_ir3 (%8 (0x1)) (desc_set=0)
+        div 32    %10 = @load_ssbo (%9, %5) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                        // succs: b3
+    }
+    con block b3:       // preds: b1 b2
+    div 32    %11 = phi b1: %7, b2: %10
+    con 32    %12 = load_const (0x42280000 = 42.000000 = 1109917696)
+    con 32    %13 = load_const (0x3f800000 = 1.000000 = 1065353216)
+    div 32x4  %14 = vec4 %11, %12 (0x42280000), %0 (0x0), %13 (0x3f800000)
+    div 32x4  %15 = vec4 %1.x, %1.y, %0 (0x0), %0 (0x0)
+    con 32    %16 = @bindless_resource_ir3 (%4 (0x2)) (desc_set=0)
+                    @bindless_image_store (%16, %15, %0 (0x0), %14, %0 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b4
+    block b4:
+}
+

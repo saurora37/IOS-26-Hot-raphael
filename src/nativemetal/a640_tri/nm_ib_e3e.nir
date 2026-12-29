@@ -1,0 +1,37 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e3e
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x20
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    div 32     %1 = u2f32 %0.x // no-reassoc
+    div 32     %2 = u2f32 %0.y // no-reassoc
+    con 32     %3 = load_const (0x3e000000 = 0.125000)
+    div 32     %4 = fmul %1, %3 (0.125000) // no-reassoc
+    div 32     %5 = fmul %2, %3 (0.125000) // no-reassoc
+    con 32     %6 = load_const (0x3d800000 = 0.062500)
+    div 32     %7 = fadd %4, %6 (0.062500) // no-reassoc
+    div 32     %8 = fadd %5, %6 (0.062500) // no-reassoc
+    div 32x2   %9 = vec2 %7, %8
+    con 32    %10 = load_const (0x00000000 = 0.000000)
+    con 32    %11 = load_const (0x00000001 = 0.000000)
+    con 32    %12 = @bindless_resource_ir3 (%11 (0x1)) (desc_set=0)
+    con 32    %13 = @bindless_resource_ir3 (%10 (0x0)) (desc_set=0)
+    div 32x4  %14 = (float32)txl %12 (texture_handle), %13 (sampler_handle), %9 (coord), %10 (0.000000) (lod), 0 (texture), 0 (sampler), 2D
+    div 32x4  %15 = vec4 %0.x, %0.y, %10 (0x0), %10 (0x0)
+    con 32    %16 = load_const (0x00000002 = 0.000000)
+    con 32    %17 = @bindless_resource_ir3 (%16 (0x2)) (desc_set=0)
+                    @bindless_image_store (%17, %15, %10 (0x0), %14, %10 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b1
+    block b1:
+}
+
