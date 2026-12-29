@@ -1,0 +1,7 @@
+OK ir3_bytes=768 has_imageblock_write=1 uses_bindless=1 uses_shared_mem=0
+reflection flags=0x440106 num_uavs=0 num_samp=0 bindings=0 local=0,0,0 wgid_constid=0xfc wgsize_constid=0xfc numwg_constid=0xfc max_waves=16
+refl2 sizedwords=192 binary_bytes=768 constlen_vec4s=12 instrlen=6 max_full_reg=5 max_half_reg=-1 full_fp=6 half_fp=0 branchstack=2 shared=0 pvt=0 subgroup=128 localid_regid=0x0
+bind kind=4 metal_idx=0 slot=0 access=2 as=0 tex_dim=2 buf_size=0 type_size=0 name=
+bind kind=2 metal_idx=31 slot=31 access=1 as=2 tex_dim=0 buf_size=400 type_size=16 name=__nm_buf_va_table
+imm_words=4: 0x3d008081 0x41800000 0x00000000 0x00000000
+wrote ir3/nir/disasm
