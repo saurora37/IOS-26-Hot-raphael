@@ -1,0 +1,39 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e6a
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x20
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x00000004)
+    div 32     %2 = ishl %0.y, %1 (0x4)
+    div 32     %3 = iadd %2, %0.x
+    con 32     %4 = load_const (0x00000003)
+    div 32     %5 = ishl %3, %4 (0x3)
+    con 32     %6 = load_const (0x00000000)
+    con 32     %7 = @bindless_resource_ir3 (%6 (0x0)) (desc_set=0)
+    div 32x4   %8 = @load_ssbo (%7, %5) (access=none, align_mul=32, align_offset=0, offset_shift=2)
+    div 32     %9 = iadd %5, %1 (0x4)
+    div 32x4  %10 = @load_ssbo (%7, %9) (access=none, align_mul=32, align_offset=16, offset_shift=2)
+    div 32    %11 = fadd %8.x, %10.x // no-reassoc
+    div 32    %12 = fadd %8.y, %10.y // no-reassoc
+    div 32    %13 = fadd %8.z, %10.z // no-reassoc
+    div 32    %14 = fadd %8.w, %10.w // no-reassoc
+    div 32x4  %15 = vec4 %11, %12, %13, %14
+                    @store_ssbo (%15, %7, %9) (wrmask=xyzw, access=none, align_mul=32, align_offset=16, offset_shift=2)
+    div 32x4  %16 = vec4 %0.x, %0.y, %6 (0x0), %6 (0x0)
+    con 32    %17 = load_const (0x00000001 = 0.000000)
+    con 32    %18 = @bindless_resource_ir3 (%17 (0x1)) (desc_set=0)
+                    @bindless_image_store (%18, %16, %6 (0x0), %15, %6 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b1
+    block b1:
+}
+
