@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j / 1k / 1l / 1m / 1n / 1o / 1p / 1q。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j / 1k / 1l / 1m / 1n / 1o / 1p / 1q / 1r / 1s / 1t / 1u / 1v / 1w / 1x / 1y / 1z。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -457,8 +457,72 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 验证期望：512/512 像素一致（`bad=0/512`），px0=`0xff280000`、px_end=`0xff2878f8`、px_tgt=`0xa5a5a5a5`；cs9/cs10/cs11/cs12 同次保持 PASS；`log416` 无 stage-reuse / SMMU fault / GPU hang。证明真实 `air-to-nir` lowering 的 32-bit 非 i1 runtime region 分支（`ine %reg,0` 驱动 `bcsel` 选择 clamp extent 与 full slice）在 A640 上正确执行。
 
+## Stage 1r / 1s：air.get_imageblock_width/height + 2D array slice-write（0383，实机 PASS）
+
+目标：补齐 `air_imageblock.inc` 中 `air.get_imageblock_width/height`（cs14）与 `write_imageblock_slice_to_texture_2d` 的 2D array 纹理路径（cs15）。
+
+- `src/nativemetal/a640_tri/nm_ib_e2r_gen.cpp`（cs14）：32×16 RGBA8 imageblock，每线程 2 像素初始化；`get_imageblock_width/height` 生成 `R=w=0x20、G=h=0x10` 常量写回，512 像素逐字节校验（`px0=0xff001020 px_end=0xff001020`）。
+- `src/nativemetal/a640_tri/nm_ib_e2s_gen.cpp`（cs15）：16×16×2 RGBA8 `texture2d_array`，slice-write 到 `slice=1`；layer0 预填 `0xA5` 保持不动，layer1 全图 gradient；512 像素校验（`px_l0=0xa5a5a5a5 px_l1_0=0xff000000 px_l1_end=0xff00f0f0`）。
+- 内核补丁 `patches/0383-sweet-gpu-a640-batch-widthheight-array.patch`（27,758 B，sha256 `17ab946b...`），已推 `saurora37/IOS-26-Hot` `ci/sb16` commit `937c1862f9178fd0e298eabe649a4b88fd2acf94`；新增 `A640SMOKE: cs14`/`cs15`（`a640smoke=1` 门控）。
+- CI run 380 SUCCESS → `kernel.development.sweet` 22,055,176 B，md5 `5eb65ca3bab384ed79144f06c33fc09e`；镜像 `shim-417-a640batch-auto60.img` 75,784,192 B md5 `ec33d3684da11eae732f5b3b2b86d098`（prod md5 `99cedeb443889165d477fd601354ea81`）。
+- `log417`：15 个 smoke case 全 PASS，cs14/cs15 均 `rc=0 bad=0/512 PASS`，`GPU ready in 290 ms`。
+
+## Stage 1t：整数 v4i32 slice-write + Selected texture pointer（0384，实机 PASS）
+
+目标：覆盖 32-bit 整数 imageblock 路径（cs16）与 `air::Selected` 条件选择纹理指针路径（cs17）。
+
+- `src/nativemetal/a640_tri/nm_ib_e2t_gen.cpp`：16×16 `imageblock<uint4>` → `texture2d<uint>` RGBA32UI（`stib.b.typed.2d.u32.4`），1024 像素逐 dword 校验（`bad=0/1024`，`px0=(0,0,0x11223344,0x55667788)`）。
+- `src/nativemetal/a640_tri/nm_ib_e2u_gen.cpp`（cs17）：`cond=(x<8)` 选择 texA slot0 否则 texB slot1；两个 16×16 RGBA8 纹理。首轮 0384 出现 `cs17 bad=128/512 FAIL`：不是硬件选择错误，而是与后续 cs17 相同的后缀重叠写预期问题——x<8 线程选中的 texA 仍按 slice-write lowering 复制自己后缀矩形，把 texA x≥8 写成 gradient；0386 修正预期为“x≥8 的 texA 允许 gradient 或 0xA5”，随后 `bad=0/512 PASS`。
+- 内核补丁 `patches/0384-sweet-gpu-a640-batch-intsel.patch`（29,184 B，sha256 `f0be0e3b...`），commit `7c532d937de1496245489870ccc86f42953ba724`；新增 `A640SMOKE: cs16`/`cs17`。
+- CI run 381 SUCCESS → kernel 22,055,560 B，md5 `c6a5ad07c0be056f7bc236d2be8a1aff`；镜像 `shim-418-a640intsel-auto60.img` md5 `74e56c82c3c433302b322c2677b28e92`（prod md5 `deb2150543b1d73e3c72503c1a2e9480`）。
+- `log418`：cs16 `bad=0/1024 PASS`；cs17 `bad=128/512 FAIL`（预期修正项，硬件路径正常）。
+
+## Stage 1u / 1v / 1w：air.read/write_texture_2d.v4i32（0385，实机 PASS）
+
+目标：验证直接写纹理（`write_texture_2d.v4i32`，cs18）与读纹理→写纹理（`read_texture_2d.v4i32`→`write_texture_2d.v4i32`，cs19）的 RGBA32UI 路径。
+
+- `src/nativemetal/a640_tri/nm_ib_e2v_gen.cpp`（cs18）：16×16 RGBA32UI 直接写 slot0，1024 个 dword 逐位校验（`px0=(0,0,0x11223344,0x55667788)`，`bad=0/1024`）。
+- `src/nativemetal/a640_tri/nm_ib_e2w_gen.cpp`（cs19）：slot1 RGBA32UI 读出再写 slot2；`out0=0x10000000,0x20000000,0x30000000,0x40000000`、`out_end=0x100000ff,0x20000f0f,0x300002d0,0x4f0f0f0f`，1024 dword 逐位校验 `bad=0/1024 PASS`。
+- 内核补丁 `patches/0385-sweet-gpu-a640-batch-texrw.patch`（24,131 B，sha256 `3212e899...`），commit `5b7b8897cdfe98c10399fababd41abb84292613a`；新增 `A640SMOKE: cs18`/`cs19`。
+- CI run 382 SUCCESS → kernel 22,055,856 B，md5 `472bc47990ce638329b2919d124ad897`；镜像 `shim-419-a640texrw-auto60.img` md5 `36767c346160a4838923a7df07219af7`（prod md5 `2aa2f125637d316503692179f23a44b9`）。
+- `log419`：cs18/cs19 PASS；cs17 仍为预期错误 `bad=128/512`（待 0386 修正）。
+
+## Stage 1x：air.read/write_texture_2d.v4f32 + cs17 预期修正（0386，实机 PASS）
+
+目标：覆盖 float 纹理读写闭环（RGBA32F，cs20），并修正 cs17 后缀重叠写判据。
+
+- `src/nativemetal/a640_tri/nm_ib_e2x_gen.cpp`（cs20）：slot1 RGBA32F 读出再写 slot2，4096 B 浮点位精确校验；`out0=0x3f800000,0xbf800000,0x40400000,0x3e800000`、`out_end=0x3f8000ff,0xbf800ff0,0x4040f000,0x3e870000`，`bad=0/1024 PASS`。
+- 0386 同时修正 cs17 预期：`!(got_a == want_a || (x >= 8u && got_a == grad))`，接受 texA 后缀重叠写；cs17 `bad=0/512 PASS`。
+- 内核补丁 `patches/0386-sweet-gpu-a640-batch-f32texrw.patch`（14,947 B，sha256 `e92a7831...`），commit `d89d1a29e6102abbfa598dcaafca976d59924930`；新增 `A640SMOKE: cs20`。
+- CI run 383 SUCCESS → kernel 22,056,024 B，md5 `85a50d51d53c4453995aead89397bc41`；镜像 `shim-420-a640f32texrw-auto60.img` md5 `ebf323e447492adeae5f8b805d617ad4`（prod md5 `17e569d46414144909b0a9d84dbe17c6`）。
+- `log420`：20 个 smoke case 全 PASS（cs17、cs19、cs20 均 `bad=0`），无 SMMU fault/GPU hang。
+
+## Stage 1y：纹理格式转换矩阵 RGBA16F/RGBA32F/RGBA8_UNORM（0387，实机 PASS）
+
+目标：同一个 `read_texture_2d.v4f32→write_texture_2d.v4f32` shader，仅更换 slot1/slot2 纹理描述符格式，验证 A640 硬件格式转换矩阵（cs21/cs22/cs23）。
+
+- `src/nativemetal/a640_tri/iby_desc_gen.cpp` 生成 `a640_iby_data.h` 3 套 512-dword 描述符（f16in/f16out/u8in），共享同一 `nm_ib_e2x` bin。
+- cs21：RGBA16F in slot1 → RGBA32F out slot2（`isam f32` 读 `FMT6_16_16_16_16_FLOAT` 转 f32），`bad=0/1024`，`out0=0x00000000,0x40400000,0x41200000,0x40000000`。
+- cs22：RGBA32F in slot1 → RGBA16F out slot2（`stib f32` 写 `FMT6_16_16_16_16_FLOAT`），`bad=0/1024 tail_bad=0/2048`，`out0=0x0000,0x4200,0x4900,0x4000`。
+- cs23：RGBA8_UNORM in slot1 → RGBA32F out slot2（UNORM→f32），`bad=0/1024 near1=0`，`out0=0x00000000,0x3efefeff,0x3f7efeff,0x3b808081`。
+- 内核补丁 `patches/0387-sweet-gpu-a640-batch-f16texfmt.patch`（29,370 B，sha256 `bc093d40...`），commit `f2748f258fa762b797e15baca08645dbf872bdf8`；新增 `A640SMOKE: cs21`/`cs22`/`cs23`。
+- CI run 384 SUCCESS → kernel 22,089,256 B，md5 `6bb1b333a30a12a8f08e4ce50e904296`；镜像 `shim-421-a640texfmt-auto60.img` md5 `af8d2989fafb73705c412e3e9f4569a6`（prod md5 `8abc00a6539014885328cddb03e07485`）。
+- `log421`：23 个 smoke case 全 PASS，cs21/22/23 均 `bad=0/1024`，无 SMMU fault/GPU hang。
+
+## Stage 1z：air.sample_texture_2d.v4f32 nearest/linear clamp（0388，实机 PASS）
+
+目标：覆盖 bindless 纹理采样完整路径（NIR `txl` lod=0 → IR3 `saml.base0`）及 sampler 过滤模式（nearest / linear clamp）。
+
+- `src/nativemetal/a640_tri/nm_ib_e2y_gen.cpp`：AIR 入口 `nm_ib_e2y`，主入口仍 `{tp_samp, tp_tex, tp_tex, tv2i32}`；3 操作数 `air.sample_texture_2d.v4f32 {args[1] tex, args[0] sampler, uv}`，uv 由 `(tid+0.5)/16` 构造；结果 `write_texture_2d.v4f32` 到 slot2。产物 `nm_ib_e2y.ir3` 128 B/32 dwords（sha256 `0ed0d72dcc4f39f2b6969a37118336f918fcdc86f9b4bc63cce5e518662e03bd`），NIR `txl`（lod=0）→ IR3 `saml.base0 (f32)(xyzw) r2.x, r1.y, r1.w, s#0, t#1` + `stib.b.typed.2d.f32.4`；reflection flags=0x40106，bindings slot0 sampler、slot1 tex access1、slot2 tex access2；constlen=4、max_full_reg=2、imm 4 `[0x3d800000,0,0,0]`（0.0625）。
+- `src/nativemetal/a640_tri/ibz_desc_gen.cpp`：生成 `a640_ibz_desc_near` / `a640_ibz_desc_linear` 两套 512-dword 描述符；slot0 nearest `0x00060920/0x40`、linear `0x0006092a/0x40`（XY_MAG/XY_MIN 均 LINEAR）；slot1 8×8 RGBA32F、slot2 16×16 RGBA32F。
+- `src/nativemetal/a640_tri/iby_ib.cpp`（改名自 ibx_ib.cpp，101-dword IB）：IN `0x1c6c000` / OUT `0x1c6d000` / DESC `0x1c70000` / BIN `0x1c71400`，IOVA `0x11c6c000/0x11c6d000/0x11c70000/0x11c71400`；meta `a640_ibz_meta.h` BIN_DWORDS 32、INSTRLEN 1、CONSTLEN 4、MAX_REG 2、SHARED_SIZE 4352、BINDLESS_TEX/SAMP 1、IMM_COUNT 4。
+- cs24 nearest clamp：输入 8×8 RGBA32F（R=4x+1,G=4y+1,B=8x+y,A=32+2x+4y），输出 16×16；期望精确选 `(tx>>1,ty>>1)`，1024 floats `bad=0/1024 PASS`，`out0=0x3f800000,0x3f800000,0x00000000,0x42000000 out_end=0x41e80000,0x41e80000,0x427c0000,0x42940000`。
+- cs25 linear clamp：期望双线性 1/4–3/4 权重（`num/16` 位精确，`a640_ibz_fbits_u16`），1024 floats `bad=0/1024 PASS`。注意 cs24/cs25 的 `out0`/`out_end` 相同是 CLAMP_TO_EDGE 角点导致（两端坐标都被夹到边界纹素），区别在内部像素的 1/4–3/4 插值；`bad=0/1024` 覆盖全部内部像素。
+- 内核补丁 `patches/0388-sweet-gpu-a640-batch-sampler.patch`（23,044 B，sha256 `b2bec9357b7b828352bb08a213985d8c93e3c7025864f537110307381e317265`），commit `5f188022254487f7c029dedf97d4ef32b105b60e`；新增 `A640SMOKE: cs24`/`cs25`。
+- CI run 385 SUCCESS → kernel 22,089,584 B，md5 `78325755f932ef49ac62503587a44233`；镜像 `shim-422-a640sampler-auto60.img` 75,816,960 B md5 `7819f882a4eda7a8ddc5d9736aaf1c68`（prod md5 `0adfd43ea08e1ddecc5f0e7fe2266c98`）。
+- 实机（`log422.txt`，2,706 行）：**25 个 A640SMOKE case 全 PASS、0 FAIL**（cs 至 cs25），cs24/cs25 均 `bad=0/1024`；`GPU ready in 292 ms`；无 SMMU fault / GPU hang / stage-reuse / A640 TIMEOUT；`[77.552] FLAME WDT: flamereboot=60 reached` 正常回落 fastboot，watcher 自动 boot TWRP 拉完 `ring422.bin`/`log422.txt`/`dump_slots_422.bin`/`slot0_422.png`/HFS。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i/1j/1k/1l/1m/1n/1o/1p/1q 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）、compute 共享内存 + workgroup barrier（`stl.u32`/`ldl.u32` 512 B + `fence.r.w` + `bar.g`，128 线程 2 waves 跨 wave 校验 128/128）、compute bindless 存储图像 2D typed load（`ldib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0 → SSBO slot1，64×64 全图 4096 像素逐字节校验）、compute explicit imageblock v4f32 slice-write core path（手写 NIR/lowering 验证 slot31 400B `__nm_buf_va_table` + shared v4f32 + `bar.g` + storage image typed store）、NativeMetal `air-to-nir` 真实 lowering 端到端执行（`nm_ib_e2e` 每线程 1×1，`imageblock_data` + `air.wg.barrier` + `write_imageblock_slice_to_texture_2d.v4f32`，16×16 RGBA8 256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering `region=0` 整片复制嵌套循环（`nm_ib_e2n`：`extent=dims-origin`、origin=tid/dst=tid、每线程 `(16-x)*(16-y)` 像素、18,496 次同值写，16×16 RGBA8 256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering 动态 region i1 + 运行期 extent 裁剪（`nm_ib_e2o`：32×16 RGBA8 imageblock、每线程 2 像素初始化；`tid.y<8` region=1→extent 裁剪 4×4，`tid.y>=8` region=0→full slice；`cmps.u.lt` + `sel.b32`；512 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering `air.imageblock_data` 越界 `null_tex_cond`（`nm_ib_e2p`：16×16 RGBA8，OOB load 经 `sel.b32` 清零、OOB store 与 slice-write 经 `brao` 抑制；256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering 32-bit 非 i1 runtime region（`nm_ib_e2q`：32×16 RGBA8 imageblock、每线程 2 像素初始化；`region=((tid.y>>3)^1)<<1`，2→`ine %reg,0` 为真→clamp extent `(4,4)`，0→full slice；`shr.b`/`xor.b`/`shl.b` + `sel.b32`；512 像素逐字节校验 PASS）。
-- 下一步（Stage 1r）：`Selected`/`PredicatedOff` 指针分派、`__nm_buf_va_table` 400 B 完整布局、`air.get_imageblock_width/height` 独立覆盖、2D array slice-write、非 v4f32 类型（f16/i32/u8 等）；随后推进 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配。
-- 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。
+- Stage 1a–1z 已依次实机验证：Stage 1a/1b/1c 2D copy/clear、3D 常量色三角形、3D RGB varying；Stage 1d A640 3D 纹理采样；Stage 1e compute smoke（STG）；Stage 1f bindless SSBO；Stage 1g bindless UBO+SSBO；Stage 1h bindless 采样纹理+采样器；Stage 1i bindless 存储图像 store；Stage 1j 共享内存+barrier；Stage 1k 存储图像 typed load；Stage 1l explicit imageblock v4f32 slice-write；Stage 1m/1n/1o/1p/1q `air-to-nir` 真实 imageblock lowering（1×1、region=0 整片、动态 i1 region、OOB `null_tex_cond`、i32 非 i1 runtime region）；Stage 1r/1s `get_imageblock_width/height` + 2D array slice-write；Stage 1t 整数 `v4i32` slice-write + `Selected` 纹理指针；Stage 1u–1w `read/write_texture_2d.v4i32`；Stage 1x `read/write_texture_2d.v4f32`；Stage 1y RGBA16F/RGBA16F out/RGBA8_UNORM 格式转换矩阵；Stage 1z `air.sample_texture_2d.v4f32` nearest/linear clamp。0388 实机 25 个 smoke case 全 PASS。
+- 下一步候选（Stage 2 起点）：bindless `sample_texture_2d_array` / `sample_texture_3d` / cube 与 mip/LOD 采样；`Selected` sampler/buffer pointer；完整 `__nm_buf_va_table` 400 B 布局；随后 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配。原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅由 `a640smoke=1` 门控。

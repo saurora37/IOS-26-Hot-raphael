@@ -1,0 +1,111 @@
+Native code for unnamed CL shader nm_ib_e2r with blake3 d4327d8851a0c3514800948ce37e7d8950778bef789dc56335df48fb590879b5:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+;   ubo_ranges                 c4.x (4 vec4)
+;   preamble                   c0.x (4 vec4)
+; ubo_state:
+;   num_enabled:      1
+;   range[0]:
+;     block:          31
+;     bindless_base:  0
+;     offset:         c4.x
+;     size:           4 vec4 (384b -> 448b)
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c8.x)	0x3b808081, 0xd0d0d0d0, 0xd0d0d0d0, 0xd0d0d0d0
+shps #l11
+getone #l11
+ldc.offset0.2.imm.base0 r0.w, 24, 31
+mova1 a1.x, 16
+(sy)(rpt1)add.u r0.w, (r)r0.w, -1
+(rpt4)nop
+stc.u32 c[0], r0.w, 1
+nop
+stc.u32 c[1], r1.x, 1
+ldc.4.k.imm.base0 c[a1.x], 24, 31
+(sy)(ss)shpe
+l11:
+(jp)min.u r0.w, r0.y, c0.y
+mov.f32f32 r1.x, c4.x
+add.u r1.z, r0.x, 16
+min.u r1.y, r0.x, c0.x
+mull.u r1.w, r0.w, c4.x
+cov.u32f32 r2.x, c4.x
+madsh.m16 r1.w, r0.w, r1.x, r1.w
+cov.u32f32 r2.y, c4.y
+cmps.u.ge p0.z, r1.z, c4.x
+madsh.m16 r0.w, c4.x, r0.w, r1.w
+min.u r1.z, r1.z, c0.x
+cmps.u.ge p0.x, r0.y, c4.y
+cmps.u.ge p0.y, r0.x, c4.x
+(rpt1)mul.f r2.z, (r)r2.x, c8.x
+add.u r1.y, r1.y, r0.w
+(nop2) add.u r1.z, r1.z, r0.w
+brao p0.y, p0.x, #l34
+mov.u32u32 r3.x, 0
+mov.u32u32 r3.y, 0x3f800000
+(nop3) shl.b r1.y, r1.y, 4
+(nop3) add.u r1.y, r1.y, c4.z
+(rpt2)nop
+stl.u32 l[r1.y], r2.z, 4
+l34:
+(jp)brao p0.z, p0.x, #l41
+(ss)mov.u32u32 r3.x, 0
+mov.u32u32 r3.y, 0x3f800000
+(nop3) shl.b r1.z, r1.z, 4
+(nop3) add.u r1.z, r1.z, c4.z
+(rpt2)nop
+stl.u32 l[r1.z], r2.z, 4
+l41:
+(jp)(rpt1)min.u r3.z, (r)r0.x, (r)c4.x
+fence.r.w
+(sy)(ss)mov.u32u32 r4.z, 0
+bar.g
+nop
+(sy)(ss)(rpt1)sub.u r4.x, (r)c4.x, (r)r3.z
+l47:
+(rpt2)nop
+(nop3) cmps.u.ge p0.x, r4.z, r4.y
+(rpt2)nop
+br p0.x, #l74
+add.u r4.w, r3.w, r4.z
+(ss)add.u r5.y, r0.y, r4.z
+mov.u32u32 r5.w, 0
+nop
+(nop1) mull.u r5.z, r4.w, c4.x
+(nop1) madsh.m16 r5.z, r4.w, r1.x, r5.z
+madsh.m16 r4.w, c4.x, r4.w, r5.z
+l58:
+(nop3) cmps.u.ge p0.x, r5.w, r4.x
+(rpt2)nop
+br p0.x, #l72
+add.u r0.z, r3.z, r5.w
+(ss)add.u r5.x, r0.x, r5.w
+(nop1) add.u r5.w, r5.w, 1
+(nop3) add.u r0.z, r0.z, r4.w
+(nop3) shl.b r0.z, r0.z, 4
+(nop3) add.u r0.z, c4.z, r0.z
+(rpt2)nop
+ldl.u32 r1.y, l[r0.z], 4
+(ss)nop
+stib.b.typed.2d.f32.4.imm.base0 r1.y, r5.x, 0
+jump #l58
+l72:
+(jp)add.u r4.z, r4.z, 1
+jump #l47
+l74:
+(jp)end
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 111 instr, 53 nops, 58 non-nops, 7 mov, 2 cov, 160 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 6 full, 12 constlen
+; CL prog 1/1: 60 cat0, 9 cat1, 32 cat2, 4 cat3, 0 cat4, 0 cat5, 4 cat6, 2 cat7
+; CL prog 1/1: 10 sstall, 6 (ss), 0 systall, 2 (sy), 2 loops
+; CL prog 1/1: 16 max_waves, 1 double_threadsize
+; 16 preamble-instr, 0 early-preamble
+

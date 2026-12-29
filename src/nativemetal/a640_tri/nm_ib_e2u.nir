@@ -1,0 +1,173 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e2u
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x21
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x0000001f = 0.000000 = 31)
+    con 32     %2 = @bindless_resource_ir3 (%1 (0x1f)) (desc_set=0)
+    con 32     %3 = load_const (0x00000180 = 384)
+    con 32x3   %4 = @load_ubo (%2, %3 (0x180)) (access=none, align_mul=1073741824, align_offset=384, range_base=0, range=400)
+    div 1      %5 = uge %0.y, %4.y
+    div 1      %6 = uge %0.x, %4.x
+    div 1      %7 = ior %6, %5
+    con 32     %8 = load_const (0xffffffff = -1 = 4294967295)
+    con 32     %9 = iadd %4.x, %8 (0xffffffff)
+    div 32    %10 = umin %0.x, %9
+    con 32    %11 = iadd %4.y, %8 (0xffffffff)
+    div 32    %12 = umin %0.y, %11
+    div 32    %13 = imul %12, %4.x
+    div 32    %14 = iadd %10, %13
+    con 32    %15 = load_const (0x00000004)
+    con 32    %16 = load_const (0x00000000 = 0.000000)
+    div 1     %17 = inot %7
+                    // succs: b1 b2
+    if %17 {
+        div block b1:       // preds: b0
+        div 32    %18 = ishl %14, %15 (0x4)
+        div 32    %19 = u2f32 %0.x // no-reassoc
+        div 32    %20 = u2f32 %0.y // no-reassoc
+        con 32    %21 = load_const (0x3d808081 = 0.062745)
+        div 32    %22 = fmul %19, %21 (0.062745) // no-reassoc
+        div 32    %23 = fmul %20, %21 (0.062745) // no-reassoc
+        con 32    %24 = load_const (0x3f800000 = 1.000000)
+        div 32x4  %25 = vec4 %22, %23, %16 (0x0), %24 (0x3f800000)
+        div 32    %26 = iadd %18, %4.z
+                        @store_shared (%25, %26) (base=0, access=none, wrmask=xyzw, align_mul=4, align_offset=0)
+                        // succs: b3
+    } else {
+        div block b2:  // preds: b0, succs: b3
+    }
+    con block b3:       // preds: b1 b2
+                    @barrier (execution_scope=WORKGROUP, memory_scope=WORKGROUP, mem_semantics=ACQ|REL, mem_modes=shared)
+    con 32    %27 = load_const (0x00000008)
+    div 1     %28 = ult %0.x, %27 (0x8)
+                    // succs: b4 b15
+    if %28 {
+        div block b4:       // preds: b3
+        div 32    %29 = umin %0.x, %4.x
+        div 32    %30 = umin %0.y, %4.y
+        div 32    %31 = ineg %29
+        div 32    %32 = ineg %30
+        div 32    %33 = iadd %4.x, %31
+        div 32    %34 = iadd %4.y, %32
+        con 32    %35 = @bindless_resource_ir3 (%16 (0x0)) (desc_set=0)
+        con 32    %36 = load_const (0x00000001)
+                        // succs: b5
+        div loop {
+            div block b5:       // preds: b4 b13
+            con 32    %37 = phi b4: %16 (0x0), b13: %52
+            div 1     %38 = uge %37, %34
+                            // succs: b6 b7
+            if %38 {
+                div block b6:// preds: b5
+                break
+                // succs: b14
+            } else {
+                div block b7:  // preds: b5, succs: b8
+            }
+            div block b8:       // preds: b7
+            div 32    %39 = iadd %30, %37
+            div 32    %40 = imul %39, %4.x
+            div 32    %41 = iadd %0.y, %37
+                            // succs: b9
+            div loop {
+                div block b9:       // preds: b8 b12
+                con 32    %42 = phi b8: %16 (0x0), b12: %44
+                div 1     %43 = uge %42, %33
+                                // succs: b10 b11
+                if %43 {
+                    div block b10:// preds: b9
+                    break
+                    // succs: b13
+                } else {
+                    div block b11:  // preds: b9, succs: b12
+                }
+                div block b12:      // preds: b11
+                con 32    %44 = iadd %42, %36 (0x1)
+                div 32    %45 = iadd %29, %42
+                div 32    %46 = iadd %45, %40
+                div 32    %47 = ishl %46, %15 (0x4)
+                div 32    %48 = iadd %4.z, %47
+                div 32x4  %49 = @load_shared (%48) (base=0, access=none, align_mul=4, align_offset=0)
+                div 32    %50 = iadd %0.x, %42
+                div 32x4  %51 = vec4 %50, %41, %16 (0x0), %16 (0x0)
+                                @bindless_image_store (%35, %51, %16 (0x0), %49, %16 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                                // succs: b9
+            }
+            div block b13:      // preds: b10
+            con 32    %52 = iadd %37, %36 (0x1)
+                            // succs: b5
+        }
+        div block b14:  // preds: b6, succs: b26
+    } else {
+        div block b15:      // preds: b3
+        div 32    %53 = umin %0.x, %4.x
+        div 32    %54 = umin %0.y, %4.y
+        div 32    %55 = ineg %53
+        div 32    %56 = ineg %54
+        div 32    %57 = iadd %4.x, %55
+        div 32    %58 = iadd %4.y, %56
+        con 32    %59 = load_const (0x00000001)
+        con 32    %60 = @bindless_resource_ir3 (%59 (0x1)) (desc_set=0)
+                        // succs: b16
+        div loop {
+            div block b16:      // preds: b15 b24
+            con 32    %61 = phi b15: %16 (0x0), b24: %76
+            div 1     %62 = uge %61, %58
+                            // succs: b17 b18
+            if %62 {
+                div block b17:// preds: b16
+                break
+                // succs: b25
+            } else {
+                div block b18:  // preds: b16, succs: b19
+            }
+            div block b19:      // preds: b18
+            div 32    %63 = iadd %54, %61
+            div 32    %64 = imul %63, %4.x
+            div 32    %65 = iadd %0.y, %61
+                            // succs: b20
+            div loop {
+                div block b20:      // preds: b19 b23
+                con 32    %66 = phi b19: %16 (0x0), b23: %68
+                div 1     %67 = uge %66, %57
+                                // succs: b21 b22
+                if %67 {
+                    div block b21:// preds: b20
+                    break
+                    // succs: b24
+                } else {
+                    div block b22:  // preds: b20, succs: b23
+                }
+                div block b23:      // preds: b22
+                con 32    %68 = iadd %66, %59 (0x1)
+                div 32    %69 = iadd %53, %66
+                div 32    %70 = iadd %69, %64
+                div 32    %71 = ishl %70, %15 (0x4)
+                div 32    %72 = iadd %4.z, %71
+                div 32x4  %73 = @load_shared (%72) (base=0, access=none, align_mul=4, align_offset=0)
+                div 32    %74 = iadd %0.x, %66
+                div 32x4  %75 = vec4 %74, %65, %16 (0x0), %16 (0x0)
+                                @bindless_image_store (%60, %75, %16 (0x0), %73, %16 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                                // succs: b20
+            }
+            div block b24:      // preds: b21
+            con 32    %76 = iadd %61, %59 (0x1)
+                            // succs: b16
+        }
+        div block b25:  // preds: b17, succs: b26
+    }
+    con block b26:  // preds: b14 b25, succs: b27
+    block b27:
+}
+
