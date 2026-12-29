@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j / 1k。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -269,8 +269,31 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 验证期望：`out[i] = 0xA5000000 | ((i+1)&127)`，即 out0=`0xa5000001`、out63=`0xa5000040`、out64=`0xa5000041`、out127=`0xa5000000`；128 项全部一致（`bad=0/128`）。其中 out63 由 wave2 的 thread64 写入、经 barrier 后由 wave1 的 thread63 读出，out127 由 wave1 的 thread0 写入、经 barrier 后由 wave2 的 thread127 读出，验证了跨 wave 的 workgroup barrier 与 shared memory 可见性。copy/clear/tri/vary/tex/tex2/cs/cs2/cs3/cs4/cs5 全部保持 PASS；`log409` 无 TIMEOUT / SMMU fault / stage-reuse / GPU hang。
 
+## Stage 1k：A640 compute bindless storage image 2D typed load（实机 PASS）
+
+目标：验证 compute bindless 2D 存储图像 typed load（`ldib.b.typed.2d.f32.4`），与 Stage 1i 的 typed store 组成完整读回链路，为 NativeMetal read_imageblock / `air.imageblock_data` 读路径打底。
+
+### 源码与补丁
+
+- `src/nativemetal/a640_tri/gen_a640_cs7.c`：workgroup 64×16×1（1 group），每 invocation 处理 4 个像素（`y = lid.y + k*16`，k=0..3）覆盖 64×64 RGBA8 UNORM 图像。bindless 句柄：图像 slot0（`nir_bindless_resource_ir3(..., 0)`）+ SSBO slot1（`..., 1`）。每个像素调用 `_nir_build_bindless_image_load(&b, 4, 32, img, coord, 0, 0, rd)`，`rd.image_dim=GLSL_SAMPLER_DIM_2D`、`image_array=false`、`format=PIPE_FORMAT_NONE`、`access=0`、`dest_type=nir_type_float32`，经 IR3 lowering 生成 `ldib.b.typed.2d.f32.4.imm.base0 rN, rM, 0`。加载后的归一化 float 按 `f*255.0f + 0.5f` → `nir_f2u32`（`cov.f32u32`）还原为字节，打包 `r|g<<8|b<<16|a<<24` 后用 `nir_store_ssbo` 写入 slot1（生成 `stib.b.untyped.1d.u32.1.imm.base0 ..., 1`，尾数 1 即描述符槽位）。CS7 生成 128 dwords / 512 B（instrlen=4、constlen=4、max_reg=6、max_half=-1、branchstack=0、early=0、merged=1、double_threadsize=0〔`IR3_SINGLE_ONLY`〕、num_uavs=2、num_samp=0、bindless_ibo=1、bindless_tex/samp/ubo=0、imm_count=5 `0x3f000000 0x437f0000 0x00001000 0x00002000 0x00003000`〔0.5、255.0 及 k=1..3 的偏移增量被 IR3 折叠进常量寄存器〕、local_inv_id_regid=0x00、wgid=0xfc）。反汇编关键序列：4 条 `ldib.b.typed.2d.f32.4.imm.base0` → `mad.f32`（c0.y=255.0, c0.x=0.5）→ `cov.f32u32` → `shlg 8/16/24` 打包 → 4 条 `stib.b.untyped.1d.u32.1.imm.base0 ... , 1`。
+- `src/nativemetal/a640_tri/cs7_ib.cpp`：105-dword IB（`cs7.ib`、`cs7_ib_data.h`）。布局：IMG `0x1C6C000`（64×64 RGBA8 = 0x4000）、DESC `0x1C70000`（2×64 B 描述符表）、BIN `0x1C70400`（128 dwords = 512 B）、OUT `0x1C80000`（4096×u32 = 0x4000）；IOVA `0x11C6C000 / 0x11C70000 / 0x11C70400 / 0x11C80000`。描述符：slot0 图像 `0c006880 00200040 20008002 00000004 11c6c000 00020000`（TILE6_LINEAR|SWAP WZYX|FMT6_8_8_8_8_UNORM，WIDTH=64/HEIGHT=64/PITCH=256/TYPE=2D/ARRAY_PITCH=16384/DEPTH=1）；slot1 SSBO `12c0a880 00001000 80000010 00000000 11c80000 00000000`（WIDTH=4096 elements）。状态：`SP_CS_CONFIG=0x00800104`（`ENABLED | BINDLESS_UAV | NUAV=2`，ntex=0/nsamp=0）、`SP_CS_CONST_CONFIG=0x101`（constlen 4）、`SP_CS_CNTL_1` shared_size=1/constantrammode=CONSTLEN_128、`SP_CS_CNTL_0=0x80000380`、`SP_CS_INSTR_SIZE=4`、`SP_CS_BINDLESS_BASE[0]=0x11C70003`（SP 0xa9e8 / HLSQ 0xb9c0）；`SP_CS_NDRANGE` localsize(63,15,0)/globalsize(64,16,1) 单 group，`CP_EXEC_CS {0,1,1,1}`；immediate constants 占 2 个 vec4（前 5 个 dword 有效）。
+- 内核补丁：`patches/0376-sweet-gpu-a640-image-load.patch`（7,269 B，sha256 `a6b77d46f2fa596862bc16c9c91261890b0302cc46694c9bc0b013d191d2d8f0`）；已推 `saurora37/IOS-26-Hot` `ci/sb16` commit `6c9cc1024b301948191a0c462750225e8f1bc611`（content sha `2adb74627b270eec1e82980e5a23211731b13b1c`），新增 `A640SMOKE: cs7`，仍由 boot-arg `a640smoke=1` 门控。内核在提交前把 64×64 输入图像按像素 `r=(x*3+y*5)&0xff、g=(x*7+11)&0xff、b=(y*13+17)&0xff、a=0x80+((x+y)&0x7f)` 填入 pool，GPU 执行后读回 4096 个打包字逐项比较。
+
+### CI 与实机结果
+
+- xnu run 367（run id `52442870612`）SUCCESS（2026-12-29 12:00）→ `kernel.development.sweet` 22,004,600 B，md5 `26caa733b9fe996c13dce89b5aff3043`（`A640SMOKE` 13 处、`A640SMOKE: cs7` 1 处、`a640smoke` 1 处）。
+- 镜像：`shim-410-a640img-auto300.img` 75,730,944 B，md5 `15170ef00b051a01718f98f25e737838`（prod `shim-410-a640img.img` md5 `00569f531ff4fdaf0bc7ff591a4c0040`）；TWRP 5037 刷入后按 18489 块回读 md5 一致。
+- 12:01:51 启动 watcher → 12:01:58 离开 TWRP 启动 iOS → auto300 看门狗 `FLAME WDT: flamereboot=300 reached, no more pets: reset follows`（log `[317.615]`）回落 fastboot → 12:09:24 watcher 检测到 fastboot 并 `fastboot boot rec-12.img` 进 TWRP 5039 → 12:09:38–12:10:19 回收 `log410.txt`（303,999 chars / 3479 行，末行 357.120s）、`ring410.bin`（4,198,498 B）、`dump_slots_410.bin`、`slot0_410.png`、`fetched\auto410_summary.txt`、`fetched\auto410_done.txt`。
+
+```text
+[  17.942] SWEET GPU: A640SMOKE: cs7 rc=0 bad=0/4096 first=4294967295 got=0x00000000 want=0x00000000 out0=0x80110b00 out4095=0xfe44c4f8 PASS (bindless storage image ldib.b.typed 2d f32 rgba8 -> SSBO slot1, 2 descriptors)
+[  17.943] SWEET GPU: bring-up done, GPU ready in 287 ms (pool 0x108400000)
+```
+
+验证期望：像素 (0,0) 为 `r=0x00,g=0x0b,b=0x11,a=0x80` → 小端字 `0x80110b00`；像素 (63,63) 为 `r=0xf8,g=0xc4,b=0x44,a=0xfe` → `0xfe44c4f8`；`out0=0x80110b00`、`out4095=0xfe44c4f8` 与 4096/4096 全一致（`bad=0/4096`），证明 `ldib.b.typed.2d.f32.4` 从 slot0 RGBA8 UNORM 图像读取并按 float 归一化、再由 slot1 SSBO 写回正确的字节值。copy/clear/tri/vary/tex/tex2/cs/cs2/cs3/cs4/cs5/cs6 全部保持 PASS；`log410` 无 GPU hang / SMMU fault / stage-reuse / DeviceLost / TIMEOUT。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i/1j 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）、compute 共享内存 + workgroup barrier（`stl.u32`/`ldl.u32` 512 B + `fence.r.w` + `bar.g`，128 线程 2 waves 跨 wave 校验 128/128）。
-- 下一步：NativeMetal explicit compute imageblock 路径（`air.imageblock_data` + `write_imageblock_slice_to_texture_2d`，需要 `__nm_buf_va_table` 的 400 B imageblock 参数 UBO + shared memory + `imageblock<..., layout_explicit>` 元数据，descriptor set 31 slot 的 UBO 偏移 384+4*field）、compute storage image load/atomic；NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估。
+- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i/1j/1k 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）、compute 共享内存 + workgroup barrier（`stl.u32`/`ldl.u32` 512 B + `fence.r.w` + `bar.g`，128 线程 2 waves 跨 wave 校验 128/128）、compute bindless 存储图像 2D typed load（`ldib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0 → SSBO slot1，64×64 全图 4096 像素逐字节校验）。
+- 下一步：NativeMetal explicit compute imageblock 路径（`air.imageblock_data` + `write_imageblock_slice_to_texture_2d`，需要 `__nm_buf_va_table` 的 400 B imageblock 参数 UBO + shared memory + `imageblock<..., layout_explicit>` 元数据，descriptor set 31 slot 的 UBO 偏移 384+4*field）、compute storage image atomic/read-modify-write；NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配评估。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。
