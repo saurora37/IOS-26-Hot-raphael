@@ -1,0 +1,39 @@
+CS6 size=256 instrlen=1 constlen=4 max_reg=1 max_half=-1 branch=0 early=0 merged=1 dbl=0 shared=512 num_uavs=1 num_samp=0 bindless_tex=0 bindless_samp=0 bindless_ibo=1 bindless_ubo=0
+max_const_offset_vec4=0 imm_count=1 imm_values: 0xa5000000
+local_inv_id_regid=0x00 local_inv_idx_regid=0xfc wgid=0xfc
+--- disasm ---
+Native code for unnamed CL shader a640_cs6 with blake3 beb1d3718e54f60f73d746c664090d929d115fe912cb4ee659431d709363cfd1:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0xa5000000, 0xd0d0d0d0, 0xd0d0d0d0, 0xd0d0d0d0
+add.u r1.y, r0.x, 1
+shl.b r0.w, r0.x, 2
+(nop1) or.b r1.x, c0.x, r0.x
+(nop3) and.b r1.y, r1.y, 127
+shl.b r1.y, r1.y, 2
+stl.u32 l[r0.w], r1.x, 1
+fence.r.w
+(sy)(ss)bar.g
+(ss)(rpt5)nop
+(sy)ldl.u32 r1.z, l[r1.y], 1
+(ss)nop
+stib.b.untyped.1d.u32.1.imm.base0 r1.z, r0.x, 0
+end
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 22 instr, 11 nops, 11 non-nops, 0 mov, 0 cov, 34 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 2 full, 4 constlen
+; CL prog 1/1: 12 cat0, 0 cat1, 5 cat2, 0 cat3, 0 cat4, 0 cat5, 3 cat6, 2 cat7
+; CL prog 1/1: 10 sstall, 3 (ss), 0 systall, 2 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 0 double_threadsize
+
+
+wrote a640_cs6_meta.h
