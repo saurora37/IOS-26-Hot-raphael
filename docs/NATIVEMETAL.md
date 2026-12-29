@@ -1,6 +1,6 @@
 # NativeMetal A640 实验路线（raphael，SM8150-AC）
 
-> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j / 1k / 1l / 1m / 1n。
+> 状态：**实验分支**，不替换原 HotMetal2 生产主线。2026-12-29 已实机打通 Stage 1a / 1b / 1c / 1d / 1e / 1f / 1g / 1h / 1i / 1j / 1k / 1l / 1m / 1n / 1o。
 > 硬件：Redmi K20 Pro 尊享版 `raphael`，SM8150-AC，Adreno 640 `chip_id 0x06040001`；iOS 26.5.2 (23F84)，xnu-12377.121.6。
 
 ## 路线评估（Stage 0）
@@ -372,8 +372,37 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 
 观察项：`log413` 在 smoke 之后的生产阶段出现一次 `[40.325] SWEET GPU: stage-reuse: GPU hang or fault (fence 209, done 196, smmu fsr 2 far 130302c080 fsynr0 70003): reset`，`[40.326] SWEET GPU: recover: soft reset + CP init -> 0` 后恢复并继续运行到 357.487s；同类 post-smoke stage-reuse 现象曾在 `log407`（39.5s）出现，`log412` 未出现，列为后续观察项。
 
+## Stage 1o：air-to-nir 动态 region i1 + 运行期 extent 裁剪（32×16 imageblock，实机 PASS）
+
+目标：覆盖 `air_imageblock.inc` 中 `region_is_const=false` 的路径：`clamped=umin(extent, args[4])`、`has_reg=(region.bit_size==1)? region : (region != 0)`、`extent=bcsel(has_reg, clamped, extent)`；用 32×16 RGBA8 imageblock（每线程 2 像素初始化，覆盖线程 x 只有 0..15 的宽度 32）让 bcsel 两个分支可被像素级校验区分。
+
+### 源码与生成
+
+- `src/nativemetal/a640_tri/nm_ib_e2o_gen.cpp`：由 `nm_ib_e2n_gen.cpp` 改写，AIR 入口 `nm_ib_e2o`；每线程用两次 `air.imageblock_data` 写 shared：`p_me=(x,y)` 与 `p_hi=(x+16,y)`，颜色 R=X*8/255、G=y*8/255、B=40/255、A=1（期望字节 R=X<<3、G=y<<3，u32 `0xFF280000|(X<<3)|(Y<<11)`）；barrier 后用 Cmp 构造动态 i1 region=`ult(tid.y, 8)`，slice 调用 `{tex, p0, regflag, origin=tid, extent=vec2(4,4), dst=tid, lod=0, has_size=0, sample=0}`。即 y<8 线程 region=1→extent 裁剪为 4×4（origins x=0..15 最远写到 x=18），y>=8 线程 region=0→full slice（覆盖整行 x 0..31）。
+- 期望校验：rows y>=8 全行 gradient；rows y<8 x=0..18 gradient；rows y<8 x=19..31 保持预填 `0xA5A5A5A5`；共 512 像素，px0=`0xFF280000`、px_end(x=31,y=15)=`0xFF2878F8`、px_tgt(x=31,y=0)=`0xA5A5A5A5`。
+- 产物：`nm_ib_e2o.ir3` 768 B（192 dwords）、`nm_ib_e2o.nir`、`nm_ib_e2o.disasm`；生成输出 `OK ir3_bytes=768 has_imageblock_write=1 uses_bindless=1 uses_shared_mem=0`；反射 flags=`0x440106`、num_uavs=0/num_samp=0/bindings=0/local=0,0,0/wgid=0xfc/wgsize=0xfc/numwg=0xfc/max_waves=16；`refl2 sizedwords=192 binary_bytes=768 constlen_vec4s=12 instrlen=6 max_full_reg=5 max_half_reg=-1 full_fp=6 half_fp=0 branchstack=2 shared=0 pvt=0 subgroup=128 localid_regid=0x0`；binding `kind=4 slot=0 access=2 tex_dim=2`、`kind=2 metal_idx=31 slot=31 access=1 as=2 buf_size=400 type_size=16 __nm_buf_va_table`；imm 4 `[0x3d008081, 0x41800000, 0, 0]`。
+- IR3 反汇编：120 instr / 55 nops / 65 non-nops / 192 dwords / 2 loops；动态 region 生成 `cmps.u.lt r4.x, r0.y, 8`，bcsel 生成 `sel.b32 r4.w, (r)r4.w, r4.x, (r)r4.y`（来自 `nir_bcsel`，已核对 Mesa `ir3_compiler_nir.c` 走正常 bcsel 编译）；32×16 初始化写 shared 后 `fence.r.w` + `bar.g`，随后按选中 extent 用 `stib.b.typed.2d.f32.4` 写回 slot0。
+- `src/nativemetal/a640_tri/a640_ibo_meta.h`：`A640_IBO_BIN_DWORDS 192u`、`INSTRLEN 6u`、`CONSTLEN 12u`、`MAX_REG 5u`、`MAX_HALF_REG -1`、`BRANCHSTACK 2u`、`EARLY_PREAMBLE 0u`、`MERGEDREGS 1u`、`DOUBLE_THREADSIZE 1u`、`SHARED_SIZE 8448u`（256 + 32×16×16 像素块）、`LOCAL_ID_REGID 0x00`、`WGID_REGID 0xfc`、`NUAV 1`、`NUM_SAMP 0`、`BINDLESS_TEX/SAMP 0`、`BINDLESS_IBO/UBO 1`、`IMM_BASE_VEC4 8`、`IMM_COUNT 4`、imm `[0x3d008081,0x41800000,0,0]`。
+- `src/nativemetal/a640_tri/ibo_ib.cpp`：由 `ibn_ib.cpp` 改写，101-dword IB 同 1n 布局（IMG `0x1C6C000` 32×16 RGBA8=0x800、DESC `0x1C70000`、PARAM `0x1C71000` 512 B、BIN `0x1C71400` 768 B）；slot0 纹理描述符改为 32×16 RGBA8、`PITCH 128`、`ARRAY_PITCH 4096`（2048 被寄存器断言拒绝，需 4096 对齐），IOVA 仍 `0x11C6C000`；`SP_CS_CNTL_1 shared_size=((8448-1)/1024)=8`，`SP_CS_INSTR_SIZE=BIN_DWORDS/32=6`，预加载 6 个 shader 单元；输出 `ibo IB dwords=101 desc0=0c006880 00080020 20004000 00000001 11c6c000 00020000 desc31=11c71000 00400000`（`ibo.ib`、`a640_ibo_ib_data.h`）。构建：`g++ -std=c++20 -O2 -I a640_tri -I a640_pm4 -I NativeMetal/cpp/pm4-a740/include -I NativeMetal/cpp/pm4-a740/third_party/mesa-registers/generated ibo_ib.cpp a640_pm4.cpp -o ibo_ib`。
+- 内核补丁：`patches/0380-sweet-gpu-a640-air-imageblock-dynregion.patch`（14,604 B，sha256 `f3277489260a4ed196951703d0cf200dc37b37a03bdd259fead0f7fcad187440`）；已推 `saurora37/IOS-26-Hot` `ci/sb16` commit `2f4092b242aefa73711a98942eca85acad307880`（content sha `43ca10305edd7e1f47b99f7b9005623d1630714e`）。新增 `A640SMOKE: cs11`，仍由 boot-arg `a640smoke=1` 门控；`ibo_img[2048]` 预填 0xA5，`ibo_params[128]`：`[96]=32 width`、`[97]=16 height`、`[98]=256 dyn_shared_base`、`[99]=16 stride`；完成后逐像素校验 512 像素（`want=(y<8 && x>=19)?0xA5A5A5A5:(0xFF280000|(x<<3)|(y<<11))`）。
+
+### CI 与实机结果
+
+- xnu run 375（id `52466307323`）2026-12-29 15:03 SUCCESS → `kernel.development.sweet` 22,038,056 B，md5 `b03dd4d3e907a1dde989fa5fbe8b6977`（`A640SMOKE` 17 处、`A640SMOKE: cs11` 1 处、`a640smoke` 1 处）。
+- 镜像：`shim-414-a640ibo-auto300.img` 75,767,808 B（18498 块），md5 `4fd4b38abe2ec5df19fc27bbd1616875`（prod `shim-414-a640ibo.img` md5 `acc879c8919489cfb7894bcd1279bef1`）；TWRP 5039 刷入并按 18498 块回读 md5 一致。
+- 实机：15:05:39 watcher 启动、15:05:45 离开 TWRP 启动 iOS；auto300 看门狗 `[317.663] FLAME WDT: flamereboot=300 reached, no more pets: reset follows` 回落 fastboot；15:11:53 watcher 自动 `fastboot boot rec-12.img`（rc=0），TWRP 15:12:05 在 5036 端口上线拉取：`ring414.bin` 4,198,498 B → `log414.txt` 337,751 bytes / 3,906 行（末行 357.156s）、`dump_slots_414.bin` 426,079 B、`slot0_414.png`；15:12:41 HFS+summary 完成（`fetched\auto414_summary.txt`、`fetched\auto414_done.txt`）。
+
+```text
+[  17.991] SWEET GPU: A640SMOKE: cs11 rc=0 bad=0/512 first=4294967295 got=0x00000000 want=0x00000000 px0=0xff280000 px_end=0xff2878f8 px_tgt=0xa5a5a5a5 PASS (air-to-nir dynamic region i1: tid.y<8 clamp extent (4,4), tid.y>=8 full slice; 32x16 imageblock, 2 px/thread init, ...)
+[  17.991] SWEET GPU: bring-up done, GPU ready in 288 ms (pool 0x108400000)
+```
+
+验证期望：512/512 像素一致（`bad=0/512`），px0=`0xff280000`、px_end=`0xff2878f8`、px_tgt=`0xa5a5a5a5`；cs9、cs10 同次保持 PASS；`log414` 未出现 stage-reuse / SMMU fault / GPU hang。证明真实 `air-to-nir` lowering 的动态 i1 region 选择与运行期 extent 裁剪（`bcsel`/`sel.b32`）可在 A640 上正确执行，且能按每线程 region 条件区分裁剪 extent 与整片 slice 两种路径。
+
+观察项：`log413` 曾出现一次 post-smoke stage-reuse GPU hang（fence 209/done 196），本次 `log414` 无同类记录；继续在后续阶段留意。
+
 ## 当前结论与下一步
 
-- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i/1j/1k/1l/1m/1n 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）、compute 共享内存 + workgroup barrier（`stl.u32`/`ldl.u32` 512 B + `fence.r.w` + `bar.g`，128 线程 2 waves 跨 wave 校验 128/128）、compute bindless 存储图像 2D typed load（`ldib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0 → SSBO slot1，64×64 全图 4096 像素逐字节校验）、compute explicit imageblock v4f32 slice-write core path（手写 NIR/lowering 验证 slot31 400B `__nm_buf_va_table` + shared v4f32 + `bar.g` + storage image typed store）、NativeMetal `air-to-nir` 真实 lowering 端到端执行（`nm_ib_e2e` 每线程 1×1，`imageblock_data` + `air.wg.barrier` + `write_imageblock_slice_to_texture_2d.v4f32`，16×16 RGBA8 256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering `region=0` 整片复制嵌套循环（`nm_ib_e2n`：`extent=dims-origin`、origin=tid/dst=tid、每线程 `(16-x)*(16-y)` 像素、18,496 次同值写，16×16 RGBA8 256 像素逐字节校验 PASS）。
-- 下一步（Stage 1o）：验证真实 lowering 的动态/运行期 `region != 0` 与可变 extent 路径、`air.imageblock_data` 越界（OOB `null_tex_cond`）保护、`Selected`/`PredicatedOff` 指针处理与 `__nm_buf_va_table` 400 B 完整布局；随后推进 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配。
+- Stage 1a/1b/1c/1d/1e/1f/1g/1h/1i/1j/1k/1l/1m/1n/1o 已依次实机验证：A640 2D copy/clear、3D 常量色三角形、3D RGB varying 插值、3D 纹理采样（prefetch + 显式 saml）、compute smoke（STG）、compute bindless SSBO（ldib/stib 2 descriptors）、compute bindless UBO+SSBO 混合 3 descriptors（ldc + preamble）、compute bindless 采样纹理+采样器（`saml.base0 s#1,t#0` + SSBO `stib` slot2，3 descriptors）、compute bindless 存储图像 2D typed store（`stib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0，64×64 全图 4096 像素逐字节校验）、compute 共享内存 + workgroup barrier（`stl.u32`/`ldl.u32` 512 B + `fence.r.w` + `bar.g`，128 线程 2 waves 跨 wave 校验 128/128）、compute bindless 存储图像 2D typed load（`ldib.b.typed.2d.f32.4` + RGBA8 UNORM 描述符 slot0 → SSBO slot1，64×64 全图 4096 像素逐字节校验）、compute explicit imageblock v4f32 slice-write core path（手写 NIR/lowering 验证 slot31 400B `__nm_buf_va_table` + shared v4f32 + `bar.g` + storage image typed store）、NativeMetal `air-to-nir` 真实 lowering 端到端执行（`nm_ib_e2e` 每线程 1×1，`imageblock_data` + `air.wg.barrier` + `write_imageblock_slice_to_texture_2d.v4f32`，16×16 RGBA8 256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering `region=0` 整片复制嵌套循环（`nm_ib_e2n`：`extent=dims-origin`、origin=tid/dst=tid、每线程 `(16-x)*(16-y)` 像素、18,496 次同值写，16×16 RGBA8 256 像素逐字节校验 PASS）、`air-to-nir` 真实 lowering 动态 region i1 + 运行期 extent 裁剪（`nm_ib_e2o`：32×16 RGBA8 imageblock、每线程 2 像素初始化；`tid.y<8` region=1→extent 裁剪 4×4，`tid.y>=8` region=0→full slice；`cmps.u.lt` + `sel.b32`；512 像素逐字节校验 PASS）。
+- 下一步（Stage 1p）：runtime region 32-bit 非 i1 分支、`air.imageblock_data` 越界（OOB `null_tex_cond`）加载/存储、`Selected`/`PredicatedOff` 指针分派、`__nm_buf_va_table` 400 B 完整布局、`air.get_imageblock_width/height` 独立覆盖、2D array slice-write、非 v4f32 类型（f16/i32/u8 等）；随后推进 NativeAdrenoABI v1→v2 与 iOS 26 ObjC bundle 适配。
 - 原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅通过 boot-arg `a640smoke=1` 门控诊断内容。
