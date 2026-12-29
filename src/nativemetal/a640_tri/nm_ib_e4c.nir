@@ -1,0 +1,41 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e4c
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_int: 0x20
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x00000002)
+    div 32     %2 = ishl %0.y, %1 (0x2)
+    con 32     %3 = load_const (0x3f800000 = 1.000000)
+    con 32     %4 = load_const (0x00000000 = 0.000000)
+    con 32     %5 = @bindless_resource_ir3 (%4 (0x0)) (desc_set=0)
+    div 32     %6 = @load_ssbo (%5, %2) (access=coherent|atomic, align_mul=4, align_offset=0, offset_shift=0)
+                    // succs: b1
+    div loop {
+        div block b1:       // preds: b0 b4
+        div 32     %7 = phi b0: %6, b4: %9
+        div 32     %8 = fadd %7, %3 (1.000000) // exact, preserve:sz,inf,nan
+        div 32     %9 = @ssbo_atomic_swap (%5, %2, %7, %8) (access=none, atomic_op=cmpxchg, offset_shift=0)
+        div 1     %10 = ieq %9, %7
+                        // succs: b2 b3
+        if %10 {
+            div block b2:// preds: b1
+            break
+            // succs: b5
+        } else {
+            div block b3:  // preds: b1, succs: b4
+        }
+        div block b4:  // preds: b3, succs: b1
+    }
+    con block b5:  // preds: b2, succs: b6
+    block b6:
+}
+

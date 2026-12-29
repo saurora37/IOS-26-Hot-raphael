@@ -1,0 +1,32 @@
+Native code for unnamed CL shader nm_ib_e4b with blake3 85d5f66bb813ec8b369452b0a6117e4d52acf902b00bbf9e56593a54e4d5ed5d:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+@const(c0.x)	0x42c80000, 0xd0d0d0d0, 0xd0d0d0d0, 0xd0d0d0d0
+shl.b r0.w, r0.y, 4
+cov.u32f32 r1.y, r0.y
+cov.u32f32 r1.x, r0.x
+nop
+add.u r0.w, r0.w, r0.x
+(nop3) mad.f32 r1.y, c0.x, r1.y, r1.x
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r1.y, r0.w, 0
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 14 instr, 7 nops, 7 non-nops, 0 mov, 2 cov, 32 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 2 full, 4 constlen
+; CL prog 1/1: 8 cat0, 2 cat1, 2 cat2, 1 cat3, 0 cat4, 0 cat5, 1 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 1 double_threadsize
+
