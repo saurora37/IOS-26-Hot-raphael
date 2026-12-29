@@ -1,0 +1,30 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e5b
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_int: 0x20
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x00000004)
+    div 32     %2 = ishl %0.y, %1 (0x4)
+    div 32     %3 = iadd %2, %0.x
+    con 32     %4 = load_const (0x00000002)
+    div 32     %5 = ishl %3, %4 (0x2)
+    con 32     %6 = load_const (0x00000000)
+    con 32     %7 = @bindless_resource_ir3 (%6 (0x0)) (desc_set=0)
+    div 32x4   %8 = @load_ssbo (%7, %5) (access=readonly|reorderable, align_mul=16, align_offset=0, offset_shift=2)
+    div 32x4   %9 = vec4 %0.x, %0.y, %6 (0x0), %6 (0x0)
+    con 32    %10 = load_const (0x00000001 = 0.000000)
+    con 32    %11 = @bindless_resource_ir3 (%10 (0x1)) (desc_set=0)
+                    @bindless_image_store (%11, %9, %6 (0x0), %8, %6 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b1
+    block b1:
+}
+

@@ -1,0 +1,31 @@
+Native code for unnamed CL shader nm_ib_e5a with blake3 8275580885d04b001401fc12bc77ee34e21dcee5d7a5721e8d9b69488688fa61:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+shl.b r0.w, r0.y, 4
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mov.u32u32 r1.w, 0x42c80000
+(nop1) add.u r0.w, r0.w, r0.x
+(nop1) add.f r1.z, r1.x, r1.y
+(nop3) shl.b r0.w, r0.w, 2
+(rpt2)nop
+stib.b.untyped.1d.u32.4.imm.base0 r1.x, r0.w, 0
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 17 instr, 8 nops, 9 non-nops, 1 mov, 2 cov, 32 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 2 full, 0 constlen
+; CL prog 1/1: 9 cat0, 3 cat1, 4 cat2, 0 cat3, 0 cat4, 0 cat5, 1 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 0 systall, 0 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 1 double_threadsize
+

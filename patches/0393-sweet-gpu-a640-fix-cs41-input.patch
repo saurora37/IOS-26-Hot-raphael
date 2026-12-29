@@ -1,0 +1,18 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -7152,10 +7152,11 @@
+ 			uint32_t ib6m_bad = 0, ib6m_first = 0xFFFFFFFFu, ib6m_got = 0, ib6m_want = 0;
+ 			memset(ib6m_in, 0, sizeof(ib6m_in));
+ 			for (uint32_t k = 0; k < 256u; k++) {
+-				a640_ib4_put32(ib6m_in, k * 16u + 0u, a640_ibz_fbits_u32((float)k));
+-				a640_ib4_put32(ib6m_in, k * 16u + 4u, a640_ibz_fbits_u32((float)(k + 1000u)));
+-				a640_ib4_put32(ib6m_in, k * 16u + 8u, a640_ibz_fbits_u32((float)(k + 2000u)));
+-				a640_ib4_put32(ib6m_in, k * 16u + 12u, a640_ibz_fbits_u32((float)(k + 3000u)));
++				/* 0393: a640_ib4_put32() converts numeric v -> float bits; pass numeric values, not pre-converted bits */
++				a640_ib4_put32(ib6m_in, k * 16u + 0u, k);
++				a640_ib4_put32(ib6m_in, k * 16u + 4u, k + 1000u);
++				a640_ib4_put32(ib6m_in, k * 16u + 8u, k + 2000u);
++				a640_ib4_put32(ib6m_in, k * 16u + 12u, k + 3000u);
+ 			}
+ 			memset(ib6m_out, 0x5A, sizeof(ib6m_out));
+ 			memset(zero, 0, sizeof(zero));

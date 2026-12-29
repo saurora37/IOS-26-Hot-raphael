@@ -1,0 +1,47 @@
+Native code for unnamed CL shader nm_ib_e5b with blake3 7d249e5dde40988a76144f3fc3a91aface2dc1076538746010f9e8fe1acf44b9:
+; num_ubos:           0
+; num_driver_params:  0
+; offsets:
+; ubo_state:
+;   num_enabled:      0
+@in(r0.x)	in0 (wrmask=0x7)
+shl.b r0.w, r0.y, 4
+mov.u32u32 r1.y, 0
+mov.u32u32 r2.w, 0
+mov.u32u32 r3.y, 0
+add.u r0.w, r0.w, r0.x
+mov.u32u32 r3.w, 0
+(rpt1)nop
+(nop3) shl.b r1.x, r0.w, 2
+add.u r2.z, r1.x, 1
+add.u r3.x, r1.x, 2
+add.u r3.z, r1.x, 3
+isam.base0.1d (u32)(x)r1.z, r1.x, s#0, t#0
+(rpt3)nop
+isam.base0.1d (u32)(x)r1.w, r2.z, s#0, t#0
+nop
+isam.base0.1d (u32)(x)r2.x, r3.x, s#0, t#0
+nop
+isam.base0.1d (u32)(x)r2.y, r3.z, s#0, t#0
+(sy)stib.b.typed.2d.f32.4.imm.base0 r1.z, r0.x, 1
+end
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+; CL: outputs:
+; CL: inputs: r0.x (SYSTEM_VALUE_LOCAL_INVOCATION_ID slot=42 cm=7,il=0,b=0)
+; CL prog 1/1: 27 instr, 11 nops, 16 non-nops, 4 mov, 0 cov, 64 dwords
+; CL prog 1/1: 0 last-baryf, 0 last-helper, 0 half, 4 full, 0 constlen
+; CL prog 1/1: 12 cat0, 4 cat1, 6 cat2, 0 cat3, 0 cat4, 4 cat5, 1 cat6, 0 cat7
+; CL prog 1/1: 0 sstall, 0 (ss), 29 systall, 1 (sy), 0 loops
+; CL prog 1/1: 16 max_waves, 1 double_threadsize
+

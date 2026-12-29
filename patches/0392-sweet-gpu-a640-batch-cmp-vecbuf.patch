@@ -1,0 +1,445 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -4668,6 +4668,246 @@
+     0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
+ };
+ 
++/* ---- 0392: Stage 4 compare-depth GREATER/LESS + vector SSBO store/load (a640smoke=1) ---- */
++#define A640_IB4K_BIN_DWORDS 32u
++#define A640_IB4K_INSTRLEN 1u
++#define A640_IB4K_CONSTLEN 0u
++#define A640_IB4K_MAX_REG 1
++#define A640_IB4K_MAX_HALF_REG -1
++#define A640_IB4K_BRANCHSTACK 0u
++#define A640_IB4K_EARLY_PREAMBLE 0
++#define A640_IB4K_MERGEDREGS 1
++#define A640_IB4K_DOUBLE_THREADSIZE 1
++#define A640_IB4K_SHARED_SIZE 4352u
++#define A640_IB4K_LOCAL_ID_REGID 0x00u
++#define A640_IB4K_WGID_REGID 0xfcu
++#define A640_IB4K_NUAV 1u
++#define A640_IB4K_NUM_SAMP 0
++#define A640_IB4K_BINDLESS_TEX 0
++#define A640_IB4K_BINDLESS_SAMP 0
++#define A640_IB4K_BINDLESS_IBO 1
++#define A640_IB4K_BINDLESS_UBO 0
++#define A640_IB4K_IMM_BASE_VEC4 0u
++#define A640_IB4K_IMM_COUNT 0u
++static const uint32_t a640_ib4k_imm[] = {0u};
++#define A640_IB4K_IN_OFF 0x1c98000ULL
++#define A640_IB4K_OUT_OFF 0x1ca0000ULL
++#define A640_IB4K_DESC_OFF 0x1ca1000ULL
++#define A640_IB4K_BIN_OFF 0x1ca2000ULL
++#define A640_IB4K_IN_IOVA 0x11c98000ULL
++#define A640_IB4K_OUT_IOVA 0x11ca0000ULL
++#define A640_IB4K_DESC_IOVA 0x11ca1000ULL
++#define A640_IB4K_BIN_IOVA 0x11ca2000ULL
++#define A640_IB4K_DESC_DWORDS 512u
++#define A640_IB4K_IB_DWORDS 93u
++static const uint32_t a640_ib4k_desc[] = {
++    0x12806880u,0x00000400u,0x80000010u,0x00000000u,0x11c98000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4k_bin[] = {
++    0x20040001u,0x46d00003u,0x00000000u,0x200c4904u,0x42c80000u,0x204cc007u,0x00000003u,0x42100803u,
++    0x00050004u,0x40100806u,0x20020003u,0x46d80803u,0x00000000u,0x00000200u,0x03677100u,0xc0260004u,
++    0x00000000u,0x03000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4k_ib[] = {
++    0x70460001u,0x00000031u,0x70268000u,0x70e30001u,0x00000000u,0x48ae0401u,0x00000000u,0x40ae0f01u,
++    0x0000003fu,0x40b60501u,0x00000044u,0x48b18201u,0x00000000u,0x40a9a801u,0x00000000u,0x40ab0001u,
++    0x00000005u,0x40b18301u,0x00000000u,0x40b30901u,0x000000a2u,0x48ab2001u,0x00000000u,0x40bb0801u,
++    0x00000060u,0x40b98701u,0x00000100u,0x48a9bb01u,0x00420304u,0x40a9b001u,0x80100100u,0x40a9bc01u,
++    0x00000001u,0x40a9b301u,0x00000000u,0x48a9b402u,0x11ca2000u,0x00000000u,0x40a9b601u,0x00000000u,
++    0x48a9b702u,0x00000000u,0x00000000u,0x40a9b901u,0x00000000u,0x48a9bd01u,0x00000000u,0x48a9b101u,
++    0x00000004u,0x48b99701u,0x00fcfcfcu,0x48b99801u,0x000002fcu,0x48a9e802u,0x11ca1003u,0x00000000u,
++    0x40b9c002u,0x11ca1003u,0x00000000u,0x40bb0801u,0x00003e60u,0x70348003u,0x00760000u,0x11ca2000u,
++    0x00000000u,0x70e50001u,0x00000008u,0x40b99001u,0x0000f03fu,0x48b99101u,0x00000010u,0x48b99201u,
++    0x00000000u,0x40b99301u,0x00000010u,0x48b99401u,0x00000000u,0x40b99501u,0x00000001u,0x40b99601u,
++    0x00000000u,0x70b30004u,0x00000000u,0x00000001u,0x00000001u,0x00000001u,0x70268000u,0x70460004u,
++    0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
++};
++#define A640_IB4L_BIN_DWORDS 64u
++#define A640_IB4L_INSTRLEN 2u
++#define A640_IB4L_CONSTLEN 0u
++#define A640_IB4L_MAX_REG 3
++#define A640_IB4L_MAX_HALF_REG -1
++#define A640_IB4L_BRANCHSTACK 0u
++#define A640_IB4L_EARLY_PREAMBLE 0
++#define A640_IB4L_MERGEDREGS 1
++#define A640_IB4L_DOUBLE_THREADSIZE 1
++#define A640_IB4L_SHARED_SIZE 4352u
++#define A640_IB4L_LOCAL_ID_REGID 0x00u
++#define A640_IB4L_WGID_REGID 0xfcu
++#define A640_IB4L_NUAV 1u
++#define A640_IB4L_NUM_SAMP 0
++#define A640_IB4L_BINDLESS_TEX 1
++#define A640_IB4L_BINDLESS_SAMP 0
++#define A640_IB4L_BINDLESS_IBO 1
++#define A640_IB4L_BINDLESS_UBO 0
++#define A640_IB4L_IMM_BASE_VEC4 0u
++#define A640_IB4L_IMM_COUNT 0u
++static const uint32_t a640_ib4l_imm[] = {0u};
++#define A640_IB4L_IN_OFF 0x1c98000ULL
++#define A640_IB4L_OUT_OFF 0x1ca0000ULL
++#define A640_IB4L_DESC_OFF 0x1ca1000ULL
++#define A640_IB4L_BIN_OFF 0x1ca2000ULL
++#define A640_IB4L_IN_IOVA 0x11c98000ULL
++#define A640_IB4L_OUT_IOVA 0x11ca0000ULL
++#define A640_IB4L_DESC_IOVA 0x11ca1000ULL
++#define A640_IB4L_BIN_IOVA 0x11ca2000ULL
++#define A640_IB4L_DESC_DWORDS 512u
++#define A640_IB4L_IB_DWORDS 93u
++static const uint32_t a640_ib4l_desc[] = {
++    0x12c06880u,0x00000400u,0x80000010u,0x00000000u,0x11c98000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x20806880u,0x00080010u,0x20008000u,0x00000001u,0x11ca0000u,0x00020000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4l_bin[] = {
++    0x20040001u,0x46d00003u,0x00000000u,0x204cc005u,0x00000000u,0x204cc00bu,0x00000000u,0x204cc00du,
++    0x00000003u,0x42100003u,0x00000000u,0x204cc00fu,0x00000000u,0x00000100u,0x20020003u,0x46d80804u,
++    0x20010004u,0x4210000au,0x20020004u,0x4210000cu,0x20030004u,0x4210000eu,0xc0000009u,0xa0083106u,
++    0x00000000u,0x00000300u,0xc0000015u,0xa0083107u,0x00000000u,0x00000000u,0xc0000019u,0xa0083108u,
++    0x00000000u,0x00000000u,0xc000001du,0xa0083109u,0x00677b00u,0xd0220206u,0x00000000u,0x03000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4l_ib[] = {
++    0x70460001u,0x00000031u,0x70268000u,0x70e30001u,0x00000000u,0x48ae0401u,0x00000000u,0x40ae0f01u,
++    0x0000003fu,0x40b60501u,0x00000044u,0x48b18201u,0x00000000u,0x40a9a801u,0x00000000u,0x40ab0001u,
++    0x00000005u,0x40b18301u,0x00000000u,0x40b30901u,0x000000a2u,0x48ab2001u,0x00000000u,0x40bb0801u,
++    0x00000060u,0x40b98701u,0x00000100u,0x48a9bb01u,0x00420305u,0x40a9b001u,0x80100200u,0x40a9bc01u,
++    0x00000002u,0x40a9b301u,0x00000000u,0x48a9b402u,0x11ca2000u,0x00000000u,0x40a9b601u,0x00000000u,
++    0x48a9b702u,0x00000000u,0x00000000u,0x40a9b901u,0x00000000u,0x48a9bd01u,0x00000000u,0x48a9b101u,
++    0x00000004u,0x48b99701u,0x00fcfcfcu,0x48b99801u,0x000002fcu,0x48a9e802u,0x11ca1003u,0x00000000u,
++    0x40b9c002u,0x11ca1003u,0x00000000u,0x40bb0801u,0x00003e60u,0x70348003u,0x00b60000u,0x11ca2000u,
++    0x00000000u,0x70e50001u,0x00000008u,0x40b99001u,0x0000f03fu,0x48b99101u,0x00000010u,0x48b99201u,
++    0x00000000u,0x40b99301u,0x00000010u,0x48b99401u,0x00000000u,0x40b99501u,0x00000001u,0x40b99601u,
++    0x00000000u,0x70b30004u,0x00000000u,0x00000001u,0x00000001u,0x00000001u,0x70268000u,0x70460004u,
++    0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
++};
++
+ static void
+ a640_smoke_run(void)
+ {
+@@ -6763,6 +7003,195 @@
+ 			    ib5j_pass ? "PASS" : "FAIL");
+ 			rc = ib5j_rc;
+ 		}
++
++		/* ---- 0392: Stage 4 cs38 sample_compare_depth_2d GREATER (reuse ib4j IB, sampler word1 func=4) ---- */
++		if (rc == 0) {
++			static uint8_t ib6j_in[1024], ib6j_out[4096];
++			static uint32_t ib6j_desc[512];
++			uint32_t ib6j_bad = 0, ib6j_first = 0xFFFFFFFFu, ib6j_got = 0, ib6j_want = 0;
++			memset(ib6j_in, 0, sizeof(ib6j_in));
++			for (uint32_t y = 0; y < 8u; y++) {
++				for (uint32_t x = 0; x < 8u; x++)
++					a640_ib4_put32(ib6j_in, (y * 16u + x) * 4u, 4u * y + x + 1u);
++			}
++			memset(ib6j_out, 0x5A, sizeof(ib6j_out));
++			memset(zero, 0, sizeof(zero));
++			memcpy(ib6j_desc, a640_ib4j_desc, sizeof(ib6j_desc));
++			ib6j_desc[1] = 0x00040008u; /* GREATER: func=4 -> bits1..3=4<<1 */
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib6j_in, sizeof(ib6j_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6j_out, sizeof(ib6j_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), ib6j_desc, sizeof(ib6j_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4j_bin, sizeof(a640_ib4j_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4j_ib, sizeof(a640_ib4j_ib));
++			int ib6j_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4j_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6j_out, sizeof(ib6j_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib6j_out[k * 16u + c * 4u], 4);
++						uint32_t want = (c == 0 && (x & 7u) >= 4u) ? a640_ibz_fbits_u32(1u) : 0u;
++						if (got != want) {
++							if (ib6j_bad == 0) { ib6j_first = k * 4u + c; ib6j_got = got; ib6j_want = want; }
++							ib6j_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib6j_o0, ib6j_o1, ib6j_o2, ib6j_o3, ib6j_e0, ib6j_e1, ib6j_e2, ib6j_e3;
++			memcpy(&ib6j_o0, &ib6j_out[0], 4); memcpy(&ib6j_o1, &ib6j_out[4], 4);
++			memcpy(&ib6j_o2, &ib6j_out[8], 4); memcpy(&ib6j_o3, &ib6j_out[12], 4);
++			memcpy(&ib6j_e0, &ib6j_out[4080], 4); memcpy(&ib6j_e1, &ib6j_out[4084], 4);
++			memcpy(&ib6j_e2, &ib6j_out[4088], 4); memcpy(&ib6j_e3, &ib6j_out[4092], 4);
++			bool ib6j_pass = ib6j_rc == 0 && ib6j_bad == 0;
++			a6_log("A640SMOKE: cs38 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (air-to-nir sample_compare_depth_2d GREATER: ref=texel+((x>>2)&1), expect R=1.0 iff (x&7)>=4; sampler 0x00060920/0x00040008)\n",
++			    ib6j_rc, ib6j_bad, ib6j_first, ib6j_got, ib6j_want,
++			    ib6j_o0, ib6j_o1, ib6j_o2, ib6j_o3, ib6j_e0, ib6j_e1, ib6j_e2, ib6j_e3,
++			    ib6j_pass ? "PASS" : "FAIL");
++			rc = ib6j_rc;
++		}
++
++		/* ---- 0392: Stage 4 cs39 sample_compare_depth_2d LESS (depth+1 fill, sampler func=1) ---- */
++		if (rc == 0) {
++			static uint8_t ib6k_in[1024], ib6k_out[4096];
++			static uint32_t ib6k_desc[512];
++			uint32_t ib6k_bad = 0, ib6k_first = 0xFFFFFFFFu, ib6k_got = 0, ib6k_want = 0;
++			memset(ib6k_in, 0, sizeof(ib6k_in));
++			for (uint32_t y = 0; y < 8u; y++) {
++				for (uint32_t x = 0; x < 8u; x++)
++					a640_ib4_put32(ib6k_in, (y * 16u + x) * 4u, 4u * y + x + 2u);
++			}
++			memset(ib6k_out, 0x5A, sizeof(ib6k_out));
++			memset(zero, 0, sizeof(zero));
++			memcpy(ib6k_desc, a640_ib4j_desc, sizeof(ib6k_desc));
++			ib6k_desc[1] = 0x00040002u; /* LESS: func=1 */
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib6k_in, sizeof(ib6k_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6k_out, sizeof(ib6k_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), ib6k_desc, sizeof(ib6k_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4j_bin, sizeof(a640_ib4j_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4j_ib, sizeof(a640_ib4j_ib));
++			int ib6k_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4j_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6k_out, sizeof(ib6k_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib6k_out[k * 16u + c * 4u], 4);
++						uint32_t want = (c == 0 && (x & 7u) < 4u) ? a640_ibz_fbits_u32(1u) : 0u;
++						if (got != want) {
++							if (ib6k_bad == 0) { ib6k_first = k * 4u + c; ib6k_got = got; ib6k_want = want; }
++							ib6k_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib6k_o0, ib6k_o1, ib6k_o2, ib6k_o3, ib6k_e0, ib6k_e1, ib6k_e2, ib6k_e3;
++			memcpy(&ib6k_o0, &ib6k_out[0], 4); memcpy(&ib6k_o1, &ib6k_out[4], 4);
++			memcpy(&ib6k_o2, &ib6k_out[8], 4); memcpy(&ib6k_o3, &ib6k_out[12], 4);
++			memcpy(&ib6k_e0, &ib6k_out[4080], 4); memcpy(&ib6k_e1, &ib6k_out[4084], 4);
++			memcpy(&ib6k_e2, &ib6k_out[4088], 4); memcpy(&ib6k_e3, &ib6k_out[4092], 4);
++			bool ib6k_pass = ib6k_rc == 0 && ib6k_bad == 0;
++			a6_log("A640SMOKE: cs39 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (air-to-nir sample_compare_depth_2d LESS: depth texel=4*y+x+2, ref=4*y+x+1+bit, expect R=1.0 iff (x&7)<4; sampler 0x00060920/0x00040002)\n",
++			    ib6k_rc, ib6k_bad, ib6k_first, ib6k_got, ib6k_want,
++			    ib6k_o0, ib6k_o1, ib6k_o2, ib6k_o3, ib6k_e0, ib6k_e1, ib6k_e2, ib6k_e3,
++			    ib6k_pass ? "PASS" : "FAIL");
++			rc = ib6k_rc;
++		}
++
++		/* ---- 0392: Stage 4 cs40 vector float4 SSBO store (stib untyped .u32.4) ---- */
++		if (rc == 0) {
++			static uint8_t ib6l_buf[4096];
++			uint32_t ib6l_bad = 0, ib6l_first = 0xFFFFFFFFu, ib6l_got = 0, ib6l_want = 0;
++			memset(ib6l_buf, 0x5A, sizeof(ib6l_buf));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib6l_buf, sizeof(ib6l_buf));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), a640_ib4k_desc, sizeof(a640_ib4k_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4k_bin, sizeof(a640_ib4k_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4k_ib, sizeof(a640_ib4k_ib));
++			int ib6l_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4k_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib6l_buf, sizeof(ib6l_buf));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					uint32_t exp[4] = { a640_ibz_fbits_u32((float)x), a640_ibz_fbits_u32((float)y),
++					    a640_ibz_fbits_u32((float)(x + y)), a640_ibz_fbits_u32(100.0f) };
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib6l_buf[k * 16u + c * 4u], 4);
++						if (got != exp[c]) {
++							if (ib6l_bad == 0) { ib6l_first = k * 4u + c; ib6l_got = got; ib6l_want = exp[c]; }
++							ib6l_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib6l_o0, ib6l_o1, ib6l_o2, ib6l_o3, ib6l_e0, ib6l_e1, ib6l_e2, ib6l_e3;
++			memcpy(&ib6l_o0, &ib6l_buf[0], 4); memcpy(&ib6l_o1, &ib6l_buf[4], 4);
++			memcpy(&ib6l_o2, &ib6l_buf[8], 4); memcpy(&ib6l_o3, &ib6l_buf[12], 4);
++			memcpy(&ib6l_e0, &ib6l_buf[4080], 4); memcpy(&ib6l_e1, &ib6l_buf[4084], 4);
++			memcpy(&ib6l_e2, &ib6l_buf[4088], 4); memcpy(&ib6l_e3, &ib6l_buf[4092], 4);
++			bool ib6l_pass = ib6l_rc == 0 && ib6l_bad == 0;
++			a6_log("A640SMOKE: cs40 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (air-to-nir vector float4 SSBO store -> stib.b.untyped.1d.u32.4: out[k]=(x,y,x+y,100), FMT6_32_FLOAT width=1024)\n",
++			    ib6l_rc, ib6l_bad, ib6l_first, ib6l_got, ib6l_want,
++			    ib6l_o0, ib6l_o1, ib6l_o2, ib6l_o3, ib6l_e0, ib6l_e1, ib6l_e2, ib6l_e3,
++			    ib6l_pass ? "PASS" : "FAIL");
++			rc = ib6l_rc;
++		}
++
++		/* ---- 0392: Stage 4 cs41 vector float4 SSBO load via isam u32 x4 -> RGBA32F texture ---- */
++		if (rc == 0) {
++			static uint8_t ib6m_in[4096], ib6m_out[4096];
++			uint32_t ib6m_bad = 0, ib6m_first = 0xFFFFFFFFu, ib6m_got = 0, ib6m_want = 0;
++			memset(ib6m_in, 0, sizeof(ib6m_in));
++			for (uint32_t k = 0; k < 256u; k++) {
++				a640_ib4_put32(ib6m_in, k * 16u + 0u, a640_ibz_fbits_u32((float)k));
++				a640_ib4_put32(ib6m_in, k * 16u + 4u, a640_ibz_fbits_u32((float)(k + 1000u)));
++				a640_ib4_put32(ib6m_in, k * 16u + 8u, a640_ibz_fbits_u32((float)(k + 2000u)));
++				a640_ib4_put32(ib6m_in, k * 16u + 12u, a640_ibz_fbits_u32((float)(k + 3000u)));
++			}
++			memset(ib6m_out, 0x5A, sizeof(ib6m_out));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib6m_in, sizeof(ib6m_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6m_out, sizeof(ib6m_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), a640_ib4l_desc, sizeof(a640_ib4l_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4l_bin, sizeof(a640_ib4l_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4l_ib, sizeof(a640_ib4l_ib));
++			int ib6m_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4l_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib6m_out, sizeof(ib6m_out));
++			for (uint32_t k = 0; k < 256u; k++) {
++				uint32_t exp[4] = { a640_ibz_fbits_u32((float)k), a640_ibz_fbits_u32((float)(k + 1000u)),
++				    a640_ibz_fbits_u32((float)(k + 2000u)), a640_ibz_fbits_u32((float)(k + 3000u)) };
++				for (uint32_t c = 0; c < 4u; c++) {
++					uint32_t got;
++					memcpy(&got, &ib6m_out[k * 16u + c * 4u], 4);
++					if (got != exp[c]) {
++						if (ib6m_bad == 0) { ib6m_first = k * 4u + c; ib6m_got = got; ib6m_want = exp[c]; }
++						ib6m_bad++;
++					}
++				}
++			}
++			uint32_t ib6m_o0, ib6m_o1, ib6m_o2, ib6m_o3, ib6m_e0, ib6m_e1, ib6m_e2, ib6m_e3;
++			memcpy(&ib6m_o0, &ib6m_out[0], 4); memcpy(&ib6m_o1, &ib6m_out[4], 4);
++			memcpy(&ib6m_o2, &ib6m_out[8], 4); memcpy(&ib6m_o3, &ib6m_out[12], 4);
++			memcpy(&ib6m_e0, &ib6m_out[4080], 4); memcpy(&ib6m_e1, &ib6m_out[4084], 4);
++			memcpy(&ib6m_e2, &ib6m_out[4088], 4); memcpy(&ib6m_e3, &ib6m_out[4092], 4);
++			bool ib6m_pass = ib6m_rc == 0 && ib6m_bad == 0;
++			a6_log("A640SMOKE: cs41 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (air-to-nir vector float4 SSBO load -> isam.base0.1d u32 x4 + RGBA32F texture write: in[k]=(k,k+1000,k+2000,k+3000), FMT6_32_UINT width=1024)\n",
++			    ib6m_rc, ib6m_bad, ib6m_first, ib6m_got, ib6m_want,
++			    ib6m_o0, ib6m_o1, ib6m_o2, ib6m_o3, ib6m_e0, ib6m_e1, ib6m_e2, ib6m_e3,
++			    ib6m_pass ? "PASS" : "FAIL");
++			rc = ib6m_rc;
++		}
+ 	}
+ }
+ 
