@@ -175,11 +175,13 @@ static void emit_resolve_drain(Ib &ib, uint64_t ts_iova) {
 }
 
 // Validate a GMEM resolve rectangle (32x16 alignment / 0x1000 offset alignment).
-static bool valid_gmem_range(uint32_t width, uint32_t height, uint32_t gmem_offset) {
+static bool valid_gmem_range(uint32_t width, uint32_t height, uint32_t gmem_offset,
+                             uint32_t samples = 1u) {
+    if (samples != 1u && samples != 2u && samples != 4u) return false;
     if (width == 0 || height == 0 || width > 16384 || height > 16384) return false;
     if ((width % kA640TileAlignW) != 0 || (height % kA640TileAlignH) != 0) return false;
     if (gmem_offset & (kA640GmemAlignBytes - 1)) return false;
-    uint64_t bytes = static_cast<uint64_t>(width) * height * 4u;
+    uint64_t bytes = static_cast<uint64_t>(width) * height * 4u * samples;
     return static_cast<uint64_t>(gmem_offset) + bytes <= kA640GmemUsableBytes;
 }
 
@@ -313,7 +315,7 @@ static bool emit_gmem_load_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
 
 static bool emit_gmem_store_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
     if (!valid_r2d_buffer(d.dst, d.width, d.height)) return false;
-    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return false;
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset, d.gmem_samples)) return false;
     const uint32_t cntl12[2] = {
         0u | (0u << 16),
         (d.width - 1) | ((d.height - 1) << 16),
@@ -321,8 +323,10 @@ static bool emit_gmem_store_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
     emit_gmem_resolve_bin(ib, d);
     ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    const enum a3xx_msaa_samples gsamp = d.gmem_samples == 4u ? MSAA_FOUR :
+                                       d.gmem_samples == 2u ? MSAA_TWO : MSAA_ONE;
     ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
-            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = gsamp).value));
     ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
     ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
             static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
@@ -389,9 +393,14 @@ std::vector<uint32_t> build_clear_ib(const ClearDesc &d) {
     return ib.words;
 }
 
-// ---- Stage 18: GMEM render-to-texture triangle ----
+// ---- Stage 18/19: GMEM render-to-texture triangle ----
 static bool emit_tri_gmem_prefix(Ib &ib, const GmemTriDesc &d,
                                  const uint32_t *&draw_pkt, uint32_t &draw_len) {
+    if (d.msaa_samples != 1u && d.msaa_samples != 4u) return false;
+    const uint32_t samp = d.msaa_samples == 4u ? 2u : 0u;       // MSAA_FOUR=2, MSAA_ONE=0
+    const uint32_t samp_disable = d.msaa_samples == 4u ? 0u : 4u; // MSAA_DISABLE bit2
+    bool seen_msaa_gras_ras = false, seen_msaa_gras_dst = false;
+    bool seen_msaa_rb_ras = false, seen_msaa_rb_dst = false;
     const uint32_t bin = a640_bin_cntl_raw(d.bin_w, d.bin_h, d.bin_lrz_feedback);
     const uint32_t rc3 = d.emit_rc3
         ? (((d.bin_w >> 5) & 0x3fu) | (((d.bin_h >> 4) & 0x7fu) << 8))
@@ -407,6 +416,17 @@ static bool emit_tri_gmem_prefix(Ib &ib, const GmemTriDesc &d,
         const size_t total = 1u + cnt;
         if (i + total > d.tri_word_count) return false;
         if (type == 7 && ((h >> 16) & 0x7fu) == 0x38u) {
+            if (!seen_msaa_gras_ras) ib.pkt4(0x80a2u, samp);
+            if (!seen_msaa_gras_dst) ib.pkt4(0x80a3u, samp | samp_disable);
+            if (!seen_msaa_rb_ras) ib.pkt4(0x8802u, samp);
+            if (!seen_msaa_rb_dst) ib.pkt4(0x8803u, samp | samp_disable);
+            if (d.msaa_samples == 4u) {
+                ib.pkt4(0xb300u, samp); // TPL1_RAS_MSAA_CNTL
+                ib.pkt4(0xb301u, samp); // TPL1_DEST_MSAA_CNTL
+                ib.pkt4(0x80a4u, 0u);   // GRAS_SC_MSAA_SAMPLE_POS_CNTL
+                ib.pkt4(0x8804u, 0u);   // RB_MSAA_SAMPLE_POS_CNTL
+                ib.pkt4(0xb304u, 0u);   // TPL1_MSAA_SAMPLE_POS_CNTL
+            }
             draw_pkt = d.tri_template + i;
             draw_len = static_cast<uint32_t>(total);
             return seen_gras && seen_rb && seen_rc3 && seen_mrt && seen_gmem;
@@ -439,6 +459,22 @@ static bool emit_tri_gmem_prefix(Ib &ib, const GmemTriDesc &d,
                 ib.words.push_back(d.gmem_offset);
                 seen_gmem = true; i += total; continue;
             }
+            if (reg == 0x80a2u && cnt == 1) {
+                ib.words.push_back(h); ib.words.push_back(samp);
+                seen_msaa_gras_ras = true; i += total; continue;
+            }
+            if (reg == 0x80a3u && cnt == 1) {
+                ib.words.push_back(h); ib.words.push_back(samp | samp_disable);
+                seen_msaa_gras_dst = true; i += total; continue;
+            }
+            if (reg == 0x8802u && cnt == 1) {
+                ib.words.push_back(h); ib.words.push_back(samp);
+                seen_msaa_rb_ras = true; i += total; continue;
+            }
+            if (reg == 0x8803u && cnt == 1) {
+                ib.words.push_back(h); ib.words.push_back(samp | samp_disable);
+                seen_msaa_rb_dst = true; i += total; continue;
+            }
         }
         for (size_t k = 0; k < total; k++) ib.words.push_back(d.tri_template[i + k]);
         i += total;
@@ -446,11 +482,38 @@ static bool emit_tri_gmem_prefix(Ib &ib, const GmemTriDesc &d,
     return false;
 }
 
+static bool emit_gmem_clear_resolve(Ib &ib, const GmemTriDesc &d,
+                                    const GmemLoadStoreDesc &gld) {
+    const uint32_t cntl12[2] = {
+        0u | (0u << 16),
+        (d.width - 1) | ((d.height - 1) << 16),
+    };
+    const enum a3xx_msaa_samples gsamp = d.msaa_samples == 4u ? MSAA_FOUR : MSAA_ONE;
+    emit_gmem_resolve_bin(ib, gld);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = gsamp).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO(
+                .tile_mode = TILE6_LINEAR, .samples = MSAA_ONE, .color_swap = WZYX,
+                .color_format = FMT6_8_8_8_8_UNORM).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
+                .type = BLIT_EVENT_CLEAR, .clear_mask = 0xFu, .buffer_id = 0u).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, d.gmem_offset);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CLEAR_COLOR_DW0, {d.clear_rgba, 0u, 0u, 0u});
+    emit_ev(ib, kEvCcuResolve);
+    return true;
+}
+
 std::vector<uint32_t> build_gmem_tri_ib(const GmemTriDesc &d) {
     if (!d.tri_template || d.tri_word_count == 0) return {};
-    if (!valid_r2d_buffer(d.src, d.width, d.height)) return {};
+    if (d.msaa_samples != 1u && d.msaa_samples != 4u) return {};
+    if (!d.clear_before_draw && !valid_r2d_buffer(d.src, d.width, d.height)) return {};
     if (!valid_r2d_buffer(d.dst, d.width, d.height)) return {};
-    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return {};
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset, d.msaa_samples)) return {};
     Ib ib;
     const uint32_t *draw_pkt = nullptr;
     uint32_t draw_len = 0;
@@ -461,12 +524,18 @@ std::vector<uint32_t> build_gmem_tri_ib(const GmemTriDesc &d) {
     gld.width = d.width; gld.height = d.height; gld.gmem_offset = d.gmem_offset;
     gld.bin_w = d.bin_w; gld.bin_h = d.bin_h; gld.full_bin_size = d.full_bin;
     gld.bin_lrz_feedback = d.bin_lrz_feedback;
+    gld.gmem_samples = d.msaa_samples;
     // Mesa tu6_emit_tile_select A6XX: RM6_BIN_RENDER_START | USES_GMEM(1<<4)
-    // brackets load/draw; RM6_BIN_RESOLVE | USES_GMEM brackets the tile store;
-    // RM6_BIN_RENDER_END closes the tile.
+    // brackets clear/load/draw; RM6_BIN_RESOLVE | USES_GMEM brackets the tile
+    // store; RM6_BIN_RENDER_END closes the tile.
     ib.pkt7(0x65u, {0x14u});
-    if (!emit_gmem_load_resolve(ib, gld)) return {};
-    emit_resolve_drain(ib, d.scratch_iova);
+    if (d.clear_before_draw) {
+        if (!emit_gmem_clear_resolve(ib, d, gld)) return {};
+        emit_resolve_drain(ib, d.scratch_iova);
+    } else {
+        if (!emit_gmem_load_resolve(ib, gld)) return {};
+        emit_resolve_drain(ib, d.scratch_iova);
+    }
     for (uint32_t k = 0; k < draw_len; k++) ib.words.push_back(draw_pkt[k]);
     ib.pkt7(0x65u, {0x16u});
     if (!emit_gmem_store_resolve(ib, gld)) return {};

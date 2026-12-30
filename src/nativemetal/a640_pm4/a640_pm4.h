@@ -140,6 +140,8 @@ struct GmemLoadStoreDesc {
     // and bits 21..23 of GRAS_SC_BIN_CNTL in packed form; helper shifts <<24).
     // A6XX has_lrz_feedback=true uses 2 (EARLY_Z_LATE_Z); 0 disables.
     uint32_t bin_lrz_feedback = 2u;
+    // Stage 19: GMEM sample count (1 or 4) used by the STORE resolve.
+    uint32_t gmem_samples = 1u;
 };
 
 // Emit sysmem->gmem LOAD + drain + gmem->sysmem STORE + drain (assumes CCU
@@ -150,7 +152,7 @@ bool emit_gmem_load_store(Ib &ib, const GmemLoadStoreDesc &d);
 // back to sysmem.
 std::vector<uint32_t> build_gmem_load_store_ib(const GmemLoadStoreDesc &d);
 
-// ---- Stage 18: A640 GMEM render-to-texture triangle smoke ----
+// ---- Stage 18/19: A640 GMEM render-to-texture triangle smoke ----
 // Reuses a verified sysmem 3D triangle IB as a state template. It rewrites
 // RB_CNTL/GRAS_SC_BIN_CNTL/RB_RESOLVE_CNTL_3/MRT_BASE_GMEM, loads a 64x64 RGBA8
 // sentinel buffer into GMEM, issues the template's draw into GMEM, then resolves
@@ -169,6 +171,14 @@ struct GmemTriDesc {
     uint32_t bin_lrz_feedback = 2u;
     const uint32_t *tri_template = nullptr;
     uint32_t tri_word_count = 0;
+
+    // Stage 19: GMEM MSAA render-to-texture. samples is 1 or 4; when
+    // clear_before_draw is set the GMEM attachment is initialized with a
+    // color clear (instead of LOAD from src), which is simpler for MSAA
+    // coverage/resolve tests. Store resolves GMEM samples -> 1x sysmem.
+    uint32_t msaa_samples = 1;
+    bool clear_before_draw = false;
+    uint32_t clear_rgba = 0xFF000000u;
 };
 
 std::vector<uint32_t> build_gmem_tri_ib(const GmemTriDesc &d);
