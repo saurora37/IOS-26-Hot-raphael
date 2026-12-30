@@ -66,6 +66,32 @@ std::vector<uint32_t> build_copy_ib(const BlitDesc &d);
 // Convenience: complete IB for a solid-color clear.
 std::vector<uint32_t> build_clear_ib(const ClearDesc &d);
 
+// ---- Stage 12: A640 GMEM / CCU transition primitives (Mesa 85fda3b3 A640 values) ----
+// A640 (Adreno 640 / SM8150) device geometry from freedreno_devices.py + fd6_gmem_cache.h:
+//   gmem_size = 1 MiB, num_ccu = 2, sysmem color CCU = 2*64 KiB = 128 KiB,
+//   sysmem depth CCU = 128 KiB; gmem CCU color fraction = QUARTER -> 32 KiB carveout.
+constexpr uint32_t kA640GmemTotalBytes       = 0x100000u; // 1 MiB
+constexpr uint32_t kA640GmemColorCcuOffset   = 0xF8000u;  // 0x100000 - 2*64KiB/4
+constexpr uint32_t kA640GmemUsableBytes      = 0xF8000u;
+constexpr uint32_t kA640SysmemDepthCcuOffset = 0x00000u;  // 2*64 KiB at 0
+constexpr uint32_t kA640SysmemColorCcuOffset = 0x20000u;  // 2*64 KiB at +128 KiB
+constexpr uint32_t kA640NumCcu               = 2u;
+constexpr uint32_t kA640TileAlignW           = 32u;
+constexpr uint32_t kA640TileAlignH           = 16u;
+constexpr uint32_t kA640GmemAlignBytes       = 0x1000u;   // 8 * 32 * 16 (64x64 RGBA8 tile block)
+
+// RB_CCU_CNTL (0x8e07): FULL/DEPTH=0, color FULL in sysmem (0x10000000),
+// QUARTER+gmem color offset 0x0f8000 in gmem (0x7c400000).
+uint32_t a640_rb_ccu_cntl(bool to_gmem);
+
+// A6XX clean+invalidate CCU transition followed by RB_CCU_CNTL and WFI.
+// Follows Mesa tu_emit_cache_flush_ccu<A6XX>: FLUSH_COLOR_TS, FLUSH_DEPTH_TS,
+// INVALIDATE_COLOR, INVALIDATE_DEPTH, WAIT_MEM_WRITES, WAIT_FOR_IDLE, RB_CCU_CNTL.
+void emit_ccu_transition(Ib &ib, bool to_gmem, uint64_t ts_iova);
+
+// Complete host-verifiable IB: sysmem -> gmem -> sysmem transition round trip.
+std::vector<uint32_t> build_ccu_toggle_ib(uint64_t ts_iova);
+
 // Host-side structural validation of an IB stream: walks pkt4/pkt7 packets,
 // checks header parity and bounds, returns false and sets err on corruption.
 bool validate_ib(const std::vector<uint32_t> &words, std::string &err);

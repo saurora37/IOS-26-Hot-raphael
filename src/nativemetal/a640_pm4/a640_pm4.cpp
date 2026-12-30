@@ -54,6 +54,7 @@ static const uint32_t kBlitInit[][2] = {
 };
 
 static constexpr uint32_t kEvCacheFlushTs = 0x04;
+static constexpr uint32_t kEvPcCcuInvalidateDepth = 0x18;
 static constexpr uint32_t kEvPcCcuInvalidateColor = 0x19;
 static constexpr uint32_t kEvPcCcuFlushDepthTs = 0x1c;
 static constexpr uint32_t kEvPcCcuFlushColorTs = 0x1d;
@@ -136,6 +137,30 @@ void emit_blit(Ib &ib, const BlitDesc &d) {
                   {static_cast<uint32_t>(d.dst.iova), static_cast<uint32_t>(d.dst.iova >> 32), 0u});
     ib.pkt7(CP_BLIT, {3u}); // BLIT_OP_SCALE
     emit_r2d_finish(ib, d.scratch_iova);
+}
+
+uint32_t a640_rb_ccu_cntl(bool to_gmem) {
+    return to_gmem ? 0x7c400000u : 0x10000000u;
+}
+
+void emit_ccu_transition(Ib &ib, bool to_gmem, uint64_t ts_iova) {
+    // Clean before invalidate is mandatory on A6XX; RB_CCU_CNTL is not pipelined,
+    // so WFI is required after invalidate and before the register write.
+    emit_ev_ts(ib, kEvPcCcuFlushColorTs, ts_iova);
+    emit_ev_ts(ib, kEvPcCcuFlushDepthTs, ts_iova);
+    emit_ev(ib, kEvPcCcuInvalidateColor);
+    emit_ev(ib, kEvPcCcuInvalidateDepth);
+    ib.pkt7(CP_WAIT_MEM_WRITES, {});
+    ib.pkt7(CP_WAIT_FOR_IDLE, {});
+    emit_reg_raw(ib, 0x8e07u, a640_rb_ccu_cntl(to_gmem));
+    ib.pkt7(CP_WAIT_FOR_IDLE, {});
+}
+
+std::vector<uint32_t> build_ccu_toggle_ib(uint64_t ts_iova) {
+    Ib ib;
+    emit_ccu_transition(ib, true, ts_iova);
+    emit_ccu_transition(ib, false, ts_iova);
+    return ib.words;
 }
 
 bool emit_solid_clear(Ib &ib, const ClearDesc &d) {

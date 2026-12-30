@@ -36,7 +36,7 @@ int main() {
     using namespace a640;
     const uint64_t kSrcIova = 0x10000000ull;
     const uint64_t kDstIova = 0x10010000ull;
-    const uint64_t kScratchIova = 0x10020000ull;
+    const uint64_t kScratchIova = 0x11C20000ull;
     const uint32_t kW = 64, kH = 64, kPitch = kW * 4;
 
     BlitDesc bd{};
@@ -55,6 +55,61 @@ int main() {
     cd.width = kW; cd.height = kH; cd.rgba = 0xFF0000FFu; // R=255,G=0,B=0,A=255
     const std::vector<uint32_t> clear_ib = build_clear_ib(cd);
     if (!validate_ib(clear_ib, err)) { std::fprintf(stderr, "clear validate failed: %s\n", err.c_str()); return 1; }
+
+    // Stage 12: A640 CCU toggle IB (sysmem -> gmem -> sysmem).
+    const std::vector<uint32_t> ccu_ib = build_ccu_toggle_ib(kScratchIova + 0x100);
+    if (!validate_ib(ccu_ib, err)) { std::fprintf(stderr, "ccu validate failed: %s\n", err.c_str()); return 1; }
+    {
+        auto ps = walk(ccu_ib);
+        int flush_c = 0, flush_d = 0, inv_c = 0, inv_d = 0, wmw = 0, wfi = 0, ccu_cntl = 0;
+        uint32_t ccu_vals[2] = {}; int ci = 0;
+        for (size_t pi = 0; pi < ps.size(); ++pi) {
+            const auto &p = ps[pi];
+            if (p.type == 7 && p.count == 4 && p.op_or_reg == 70) {
+                uint32_t ev = ccu_ib[p.payload_off];
+                if (ev == 0x1d) { flush_c++; assert(ccu_ib[p.payload_off + 1] == uint32_t(kScratchIova + 0x100)); }
+                if (ev == 0x1c) flush_d++;
+            }
+            if (p.type == 7 && p.count == 1 && p.op_or_reg == 70) {
+                uint32_t ev = ccu_ib[p.payload_off];
+                if (ev == 0x19) inv_c++;
+                if (ev == 0x18) inv_d++;
+            }
+            if (p.type == 7 && p.count == 0 && p.op_or_reg == 18) wmw++;
+            if (p.type == 7 && p.count == 0 && p.op_or_reg == 38) wfi++;
+            if (p.type == 4 && p.op_or_reg == 0x8e07u) {
+                ccu_cntl++;
+                assert(p.count == 1);
+                assert(ci < 2);
+                ccu_vals[ci++] = ccu_ib[p.payload_off];
+            }
+        }
+        assert(flush_c == 2 && flush_d == 2 && inv_c == 2 && inv_d == 2);
+        assert(wmw == 2 && wfi == 4 && ccu_cntl == 2);
+        assert(ccu_vals[0] == 0x7c400000u && ccu_vals[1] == 0x10000000u);
+        // order check for first transition: clean before invalidate, WFI before CCU write
+        int idx_clean = -1, idx_inv = -1, idx_wfi_before_ccu = -1, idx_ccu = -1;
+        for (size_t pi = 0; pi < ps.size(); ++pi) {
+            const auto &p = ps[pi];
+            if (p.type == 7 && p.count == 4 && p.op_or_reg == 70 && ccu_ib[p.payload_off] == 0x1d) idx_clean = (int)pi;
+            if (p.type == 7 && p.count == 1 && p.op_or_reg == 70 && ccu_ib[p.payload_off] == 0x19) idx_inv = (int)pi;
+            if (p.type == 4 && p.op_or_reg == 0x8e07u) { idx_ccu = (int)pi; break; }
+            if (p.type == 7 && p.count == 0 && p.op_or_reg == 38 && idx_inv >= 0) idx_wfi_before_ccu = (int)pi;
+        }
+        assert(idx_clean >= 0 && idx_clean < idx_inv && idx_inv < idx_wfi_before_ccu && idx_wfi_before_ccu < idx_ccu);
+    }
+    write_file("out/a640_ccu_toggle.ib", ccu_ib.data(), ccu_ib.size() * 4);
+    {
+        std::ofstream ofs("out/a640_ccu_toggle.c");
+        ofs << "/* generated from a640_pm4 Stage12 build_ccu_toggle_ib(" << std::hex << (kScratchIova + 0x100) << "ull) */\n";
+        ofs << "static const uint32_t a640_ccu_toggle_ib[] = {\n";
+        for (size_t i = 0; i < ccu_ib.size(); ++i) {
+            if ((i % 8) == 0) ofs << "    ";
+            char b[32]; std::snprintf(b, sizeof(b), "0x%08xu,", ccu_ib[i]); ofs << b;
+            if ((i % 8) == 7 || i + 1 == ccu_ib.size()) ofs << "\n"; else ofs << " ";
+        }
+        ofs << "};\n";
+    }
 
     // Check both IBs contain exactly one CP_BLIT packet with the expected op.
     auto check_blit = [](const std::vector<uint32_t> &w, uint32_t want_op) {
@@ -126,8 +181,8 @@ int main() {
             << "clear: out/a640_clear_64x64.ib dwords=" << clear_ib.size() << " rgba=0xFF0000FF (DW0..3=255,0,0,255)\n";
     }
 
-    std::printf("PASS: a640 copy IB %zu dwords (%zu bytes), clear IB %zu dwords (%zu bytes)\n",
-                copy_ib.size(), copy_ib.size() * 4, clear_ib.size(), clear_ib.size() * 4);
+    std::printf("PASS: a640 copy IB %zu dwords (%zu bytes), clear IB %zu dwords (%zu bytes), ccu toggle IB %zu dwords\n",
+                copy_ib.size(), copy_ib.size() * 4, clear_ib.size(), clear_ib.size() * 4, ccu_ib.size());
     std::printf("  header/parity validation OK; CP_BLIT copy op=3, clear op=0 SOLID_COLOR; clear color DW0..3=255,0,0,255\n");
     std::printf("  wrote out/a640_copy_64x64.ib out/a640_clear_64x64.ib src_64x64_rgba8.bin dst_zero_64x64_rgba8.bin a640_layout.txt\n");
     return 0;
