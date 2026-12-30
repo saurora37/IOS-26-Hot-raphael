@@ -42,3 +42,9 @@ Stage 12 已把以上 A640 常量、`a640_rb_ccu_cntl()`、`emit_ccu_transition(
 - ABI 规格：`rust/backend-xnu-adreno/src/abi.rs`（`NATIVE_ADRENO_ABI_VERSION=2`，Method 1–21，`SubmitManifestFlex` Method 21，48 B header）。
 - 当前 `sweet_gpu` 仍是 v1（Method 16 BOImport 已有，缺 ManifestFlex/fence/queue/priority 完整语义）；接入 ObjC bundle 前需补最小 v2。
 - 目标顺序：Stage 13 已打通 GMEM clear→store resolve；Stage 14 = A640 tile planner + VSC PKT4 + GMEM load/store（用 MSAA/render-to-texture smoke 验证），并并行准备最小 ABI v2 补丁；不在正式系统开启 NativeMetal（保持 `a640smoke=1` 诊断门控）。
+
+## Stage 18 实测落点（2026-12-30）
+
+- A640 已在 Stage 18（0407 / xnu-412 / shim-442）用 GMEM render-to-texture 三角形实机验证：sysmem src → GMEM LOAD → `CP_SET_MARKER 0x14/0x16/0x7`（`RM6_BIN_RENDER_START|USES_GMEM` / `RM6_BIN_RESOLVE|USES_GMEM` / `RM6_BIN_RENDER_END`）→ `CP_DRAW_INDX_2` → GMEM STORE → sysmem dst，64×64 RGBA8 `green=882 bg=3214 bad=0/4096 center=0xff00ff00` PASS。
+- 已复用的 A650 思路：bin render marker 顺序、`RB_MRT_BASE_GMEM`、full-bin RC3（64×64 raw `0x402`）与 GMEM LOAD/STORE resolve drain；仍保留 A640 参数（`num_ccu=2`、usable `0xF8000`、tile align 32×16、gmem block `0x1000`、`RB_CCU_CNTL` gmem `0x7c400000`/sysmem `0x10000000`）。
+- 尚未迁移：`cpp/pm4-a650/` 的 `gmem_a650.cpp` tile planner/VSC PKT4、MSAA/多 tile resolve、A6xx `*_TS` 事件与 seqno dummy BO、bindless base/同步；下一步按 `docs/NATIVEMETAL.md` Stage 19 与 ABI v2 推进。

@@ -150,6 +150,29 @@ bool emit_gmem_load_store(Ib &ib, const GmemLoadStoreDesc &d);
 // back to sysmem.
 std::vector<uint32_t> build_gmem_load_store_ib(const GmemLoadStoreDesc &d);
 
+// ---- Stage 18: A640 GMEM render-to-texture triangle smoke ----
+// Reuses a verified sysmem 3D triangle IB as a state template. It rewrites
+// RB_CNTL/GRAS_SC_BIN_CNTL/RB_RESOLVE_CNTL_3/MRT_BASE_GMEM, loads a 64x64 RGBA8
+// sentinel buffer into GMEM, issues the template's draw into GMEM, then resolves
+// the GMEM attachment back to a sysmem destination.
+struct GmemTriDesc {
+    Buffer src;
+    Buffer dst;
+    uint64_t scratch_iova = 0;
+    uint32_t width = 64;
+    uint32_t height = 64;
+    uint32_t gmem_offset = 0x4000u;
+    uint32_t bin_w = 64;
+    uint32_t bin_h = 64;
+    bool emit_rc3 = true;
+    bool full_bin = true;
+    uint32_t bin_lrz_feedback = 2u;
+    const uint32_t *tri_template = nullptr;
+    uint32_t tri_word_count = 0;
+};
+
+std::vector<uint32_t> build_gmem_tri_ib(const GmemTriDesc &d);
+
 // Host-side structural validation of an IB stream: walks pkt4/pkt7 packets,
 // checks header parity and bounds, returns false and sets err on corruption.
 bool validate_ib(const std::vector<uint32_t> &words, std::string &err);

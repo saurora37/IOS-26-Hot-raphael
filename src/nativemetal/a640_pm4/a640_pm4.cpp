@@ -389,6 +389,94 @@ std::vector<uint32_t> build_clear_ib(const ClearDesc &d) {
     return ib.words;
 }
 
+// ---- Stage 18: GMEM render-to-texture triangle ----
+static bool emit_tri_gmem_prefix(Ib &ib, const GmemTriDesc &d,
+                                 const uint32_t *&draw_pkt, uint32_t &draw_len) {
+    const uint32_t bin = a640_bin_cntl_raw(d.bin_w, d.bin_h, d.bin_lrz_feedback);
+    const uint32_t rc3 = d.emit_rc3
+        ? (((d.bin_w >> 5) & 0x3fu) | (((d.bin_h >> 4) & 0x7fu) << 8))
+        : 0u;
+    bool seen_gras = false, seen_rb = false, seen_rc3 = false;
+    bool seen_mrt = false, seen_gmem = false;
+    size_t i = 0;
+    while (i < d.tri_word_count) {
+        const uint32_t h = d.tri_template[i];
+        const uint32_t type = h >> 28;
+        if (type != 4 && type != 7) return false;
+        const uint32_t cnt = (type == 7) ? (h & 0x3fffu) : (h & 0x7fu);
+        const size_t total = 1u + cnt;
+        if (i + total > d.tri_word_count) return false;
+        if (type == 7 && ((h >> 16) & 0x7fu) == 0x38u) {
+            draw_pkt = d.tri_template + i;
+            draw_len = static_cast<uint32_t>(total);
+            return seen_gras && seen_rb && seen_rc3 && seen_mrt && seen_gmem;
+        }
+        if (type == 4) {
+            const uint32_t reg = (h >> 8) & 0x3ffffu;
+            if (reg == 0x80a1u && cnt == 1) {
+                ib.words.push_back(h);
+                ib.words.push_back(d.full_bin ? bin : 0u);
+                seen_gras = true; i += total; continue;
+            }
+            if (reg == 0x8800u && cnt == 1) {
+                ib.words.push_back(h);
+                ib.words.push_back(d.full_bin ? bin : 0u);
+                seen_rb = true; i += total; continue;
+            }
+            if (reg == 0x88d3u && cnt == 1) {
+                ib.words.push_back(h);
+                ib.words.push_back(rc3);
+                seen_rc3 = true; i += total; continue;
+            }
+            if (reg == 0x8825u && cnt == 2) {
+                ib.words.push_back(h);
+                ib.words.push_back(static_cast<uint32_t>(d.dst.iova));
+                ib.words.push_back(static_cast<uint32_t>(d.dst.iova >> 32));
+                seen_mrt = true; i += total; continue;
+            }
+            if (reg == 0x8827u && cnt == 1) {
+                ib.words.push_back(h);
+                ib.words.push_back(d.gmem_offset);
+                seen_gmem = true; i += total; continue;
+            }
+        }
+        for (size_t k = 0; k < total; k++) ib.words.push_back(d.tri_template[i + k]);
+        i += total;
+    }
+    return false;
+}
+
+std::vector<uint32_t> build_gmem_tri_ib(const GmemTriDesc &d) {
+    if (!d.tri_template || d.tri_word_count == 0) return {};
+    if (!valid_r2d_buffer(d.src, d.width, d.height)) return {};
+    if (!valid_r2d_buffer(d.dst, d.width, d.height)) return {};
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return {};
+    Ib ib;
+    const uint32_t *draw_pkt = nullptr;
+    uint32_t draw_len = 0;
+    if (!emit_tri_gmem_prefix(ib, d, draw_pkt, draw_len)) return {};
+    emit_ccu_transition(ib, true, d.scratch_iova);
+    GmemLoadStoreDesc gld{};
+    gld.src = d.src; gld.dst = d.dst; gld.scratch_iova = d.scratch_iova;
+    gld.width = d.width; gld.height = d.height; gld.gmem_offset = d.gmem_offset;
+    gld.bin_w = d.bin_w; gld.bin_h = d.bin_h; gld.full_bin_size = d.full_bin;
+    gld.bin_lrz_feedback = d.bin_lrz_feedback;
+    // Mesa tu6_emit_tile_select A6XX: RM6_BIN_RENDER_START | USES_GMEM(1<<4)
+    // brackets load/draw; RM6_BIN_RESOLVE | USES_GMEM brackets the tile store;
+    // RM6_BIN_RENDER_END closes the tile.
+    ib.pkt7(0x65u, {0x14u});
+    if (!emit_gmem_load_resolve(ib, gld)) return {};
+    emit_resolve_drain(ib, d.scratch_iova);
+    for (uint32_t k = 0; k < draw_len; k++) ib.words.push_back(draw_pkt[k]);
+    ib.pkt7(0x65u, {0x16u});
+    if (!emit_gmem_store_resolve(ib, gld)) return {};
+    emit_resolve_drain(ib, d.scratch_iova);
+    ib.pkt7(0x65u, {0x7u});
+    ib.words.push_back(pkt7_header(CP_WAIT_FOR_IDLE, 0));
+    emit_ccu_transition(ib, false, d.scratch_iova);
+    return ib.words;
+}
+
 bool validate_ib(const std::vector<uint32_t> &w, std::string &err) {
     size_t i = 0;
     uint32_t pkts = 0;
