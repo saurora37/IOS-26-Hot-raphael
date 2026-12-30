@@ -292,6 +292,48 @@ int main() {
         ofs << "};\n";
     }
 
+    // Stage 16: resolve bin geometry registers.
+    {
+        struct BinCase { uint32_t bw, bh; bool full; uint32_t lrz; uint32_t rc3; uint32_t cntl; };
+        const BinCase cases[] = {
+            {64, 64, false, 2u, 0x402u, 0u},
+            {64, 64, true, 2u, 0x402u, 0x02000402u},
+            {64, 64, true, 0u, 0x402u, 0x00000402u},
+            {32, 16, true, 2u, 0x101u, 0x02000101u},
+        };
+        for (const auto &bc : cases) {
+            GmemLoadStoreDesc bd{};
+            bd.src = {kSrcIova, kPitch * kH, kPitch};
+            bd.dst = {kDstIova, kPitch * kH, kPitch};
+            bd.scratch_iova = kScratchIova;
+            bd.width = kW; bd.height = kH; bd.gmem_offset = 0x4000u;
+            bd.bin_w = bc.bw; bd.bin_h = bc.bh; bd.full_bin_size = bc.full;
+            bd.bin_lrz_feedback = bc.lrz;
+            auto w = build_gmem_load_store_ib(bd);
+            assert(!w.empty() && validate_ib(w, err));
+            auto ps = walk(w);
+            int rc3 = 0, gras = 0, rbc = 0;
+            for (const auto &pkt : ps) {
+                if (pkt.type == 4 && pkt.op_or_reg == 0x88d3u) {
+                    assert(pkt.count == 1 && w[pkt.payload_off] == bc.rc3);
+                    rc3++;
+                }
+                if (bc.full && pkt.type == 4 && pkt.op_or_reg == 0x80a1u) {
+                    assert(pkt.count == 1 && w[pkt.payload_off] == bc.cntl); gras++;
+                }
+                if (bc.full && pkt.type == 4 && pkt.op_or_reg == 0x8800u) {
+                    assert(pkt.count == 1 && w[pkt.payload_off] == bc.cntl); rbc++;
+                }
+            }
+            assert(rc3 == 2 && gras == (bc.full ? 2 : 0) && rbc == (bc.full ? 2 : 0));
+        }
+        // default (bin 0) still emits explicit RC3=0 twice
+        auto ps = walk(gmem_ls_ib); int rc3 = 0;
+        for (const auto &pkt : ps)
+            if (pkt.type == 4 && pkt.op_or_reg == 0x88d3u) { assert(gmem_ls_ib[pkt.payload_off] == 0u); rc3++; }
+        assert(rc3 == 2);
+    }
+
     // Check both IBs contain exactly one CP_BLIT packet with the expected op.
     auto check_blit = [](const std::vector<uint32_t> &w, uint32_t want_op) {
         auto ps = walk(w);

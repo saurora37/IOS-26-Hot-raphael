@@ -698,8 +698,38 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 - 实机（`log437.txt`）：**cs76 `rc=0 bad=0/1024 first=0xffffffff dw0=0x44332211 dwlast=0x44332211 ts=0x00000000,0x00000000 PASS`**；cs74 `bad=0/1024 dw0=0xffff0000 PASS`、cs75 `green=882/4096 other=3214 center=0xff00ff00 PASS`；cs48 旧反向 oracle 保留 FAIL（cs54 验真）；`GPU ready in 306 ms`，无 GPU hang/SMMU fault/GPU reset/ring timeout；`[77.590] FLAME WDT: flamereboot=60 reached, no more pets: reset follows` 正常回落 fastboot。
 
 
+## Stage 14：A640 GMEM LOAD→STORE resolve smoke（0403，实机 FAIL）
+
+目标：在 Stage 13 CLEAR→STORE 成功基础上，验证任意内容经 GMEM LOAD（sysmem→GMEM）→ STORE（GMEM→sysmem）往返；首次使用 64×64 RGBA8 pattern + sentinel，检查全 4096 dword。
+
+- `src/nativemetal/a640_pm4/` 新增 `GmemLoadStoreDesc` 与 `build_gmem_load_store_ib()`：`RB_RESOLVE_OPERATION` 分别用 LOAD (`0x0` 前加 `RB_RESOLVE_CNTL_1/2` 全 64×64 坐标，目标 GMEM) 与 STORE (`0x0`，sysmem `0x11c10000`，pitch `0x100`)，`gmem_offset=0x4000`，两次 resolve 之间均排空并做 CCU 切换；`a640_pm4` 主机测试 PASS。
+- 实机 `log438.txt`：cs77 `rc=0 bad=1024/1024 first=0x0 dw0=0xfff04020 dwlast=0xff2040f0 ts=0,0 FAIL`。定位两个问题入口：旧 checker 只比前 1024 dword（实际 64×64 RGBA8=4096 dword），且 Stage13/14 resolve IB 未显式写 `RB_RESOLVE_WINDOW_OFFSET(0x88d4)=0`。`dw0/dwlast` 恰与旧 checker 奇偶块吻合，但根因待下一阶段区分。
+
+## Stage 15：GMEM LOAD/STORE 诊断矩阵 reuse/fresh/gmem_off/clear（0404，实机 FAIL 定位）
+
+目标：一次 CI、一次上机用四个用例区分 `RB_RESOLVE_WINDOW_OFFSET` 未清零、复用缓冲陈旧、`gmem_offset=0x4000` 与 LOAD 路径本身。
+
+- 全部 64×64 RGBA8 全量 4096 dword：输入 pattern `0x5100002D | (y<<16) | (x<<8)`，DST 预填 sentinel `0xD00DF00D`，所有 IB 显式写 `RB_RESOLVE_WINDOW_OFFSET=0`。cs77 `reuse_o4000`（旧 SRC/DST，gmem_off `0x4000`，231 dword）；cs78 `fresh_o0`（全新 `0x11c40000/0x11c50000`，gmem_off 0，231 dword）；cs79 `fresh_o4000`（全新 `0x11c60000/0x11c70000`，gmem_off `0x4000`，231 dword）；cs80 `clear_o4000`（全新 DST，gmem_off `0x4000` CLEAR `0x55667788`→STORE，229 dword）。
+- 实机 `log439.txt`：cs77/cs78/cs79 均 FAIL `bad=3840/4096 first=0`，`d0=0x513c102d d1=0x513c112d d63=0x513c2f2d d64=0x513d102d dlast=0x513f3f2d`（cs77 的 d63 略异源于旧布局）；cs80 `bad=0/4096 d0=dlast=0x55667788 PASS`；其余 cs18..cs76 除 cs48 旧反向 oracle 外保持 PASS，无 GPU hang/SMMU fault/reset。结论：排除 window_offset、复用缓存陈旧与 gmem_offset 三项；CLEAR→STORE gmem base/线性 pitch 基本正常，问题在 64×64 LOAD/STORE 的 GMEM 布局/几何。
+
+## Stage 16：GMEM resolve bin geometry 诊断（0405，cs81 FAIL / cs82–84 harness 假失败）
+
+目标：按 Mesa A640 实际参数验证 `RB_RESOLVE_CNTL_3(0x88d3).BINW/BINH` 与 `GRAS_SC_BIN_CNTL(0x80a1)`/`RB_CNTL(0x8800)`/`RB_RESOLVE_CNTL_3` 全 bin 尺寸设置。A640：`tile_align=32×16`、64×64 RGBA8 单 tile 规划为 64×64；`RB_RESOLVE_CNTL_3` 64×64 raw=`0x402`（`BINW=2,BINH=4`）；`RB_CNTL`/`GRAS_SC_BIN_CNTL` 全设置 raw=`0x02000402`（`RENDERING_PASS=0`、`BUFFERS_IN_GMEM=0`、`LRZ_FEEDBACK_EARLY_Z_LATE_Z=2`）；32×16 raw=`0x101`。
+
+- 实现：`a640_pm4` 的 `GmemLoadStoreDesc` 增 `bin_w/bin_h/full_bin_size`，`emit_gmem_resolve_bin()` 写三寄存器；主机测试 PASS，生成 7 个数组（235/243 dword）。
+- 实机 `log440.txt`：cs81 `base_bin0` FAIL `bad=3840/4096`，新增 64 行 map 采样完整暴露确定性地址置换：`src_y = 0x3c | (y & 3)`（输出每 4 行只重复源行 60..63），`src_x = x ^ 0x10` 当 `(y & 0x10)==0`（否则 `src_x=x`）；4096 dword 仅 256 个唯一源值，属非双射地址别名，方向仍指向 bin 几何未设置导致的 GMEM 布局异常。
+- cs82–cs84 全 `bad=4096/4096` 且全 sentinel `0xd00df00d`：核实为测试 harness 地址错配（generator 的 SRC/DST 与 block 检查偏移差一个槽），不是 RC3/full bin 的证伪。Stage 17 必须修正偏移并做预检一致性校验。
+
+## Stage 17：GMEM LOAD/STORE 固定偏移 bin geometry 矩阵（0406，CI/实机待验）
+
+目标：修复 harness 偏移错配，换用全新独立池偏移，一次测四个用例：cs85 `ctrl_bin0`（bin0 对照）、cs86 `rc3_64`（仅 RC3 64×64）、cs87 `full64_lrz2`（三寄存器 64×64，LRZ feedback=2）、cs88 `full64_lrz0`（三寄存器 64×64，LRZ feedback=0）。所有 SRC/DST 使用未重叠 0x4000 槽：`0x1D00000/0x1D04000`、`0x1D08000/0x1D0C000`、`0x1D10000/0x1D14000`、`0x1D18000/0x1D1C000`，IB 内 IOVA 从 `0x10000000` 起（`0x11D00000` 等）。
+
+- `a640_pm4` 增 `bin_lrz_feedback`（默认 2，测试覆盖 0），`gen_kernel_ib.cpp` 生成 4 个新数组；`make0406.py`/`stage17_block.c`/`preupload_check_0406.py` 校验 IB 与 block 地址逐项一致（src/dst/RC3/GRAS/RB/pitch/ports）。
+- 结果：待 xnu CI 与实机取证后回填（`log441.txt`）。
+
 ## 当前结论与下一步
 
 - Stage 1a–1z + Stage 2a + Stage 2b + Stage 3 + Stage 4 + Stage 5 + Stage 6 + Stage 7 + Stage 8 + Stage 9 + Stage 10 + Stage 11 + Stage 12 已依次实机验证：Stage 1a/1b/1c 2D copy/clear、3D 常量色三角形、3D RGB varying；Stage 1d A640 3D 纹理采样；Stage 1e compute smoke（STG）；Stage 1f bindless SSBO；Stage 1g bindless UBO+SSBO；Stage 1h bindless 采样纹理+采样器；Stage 1i bindless 存储图像 store；Stage 1j 共享内存+barrier；Stage 1k 存储图像 typed load；Stage 1l explicit imageblock v4f32 slice-write；Stage 1m–1q `air-to-nir` 真实 imageblock lowering；Stage 1r–1z imageblock 宽度/高度/数组 slice/整数与浮点纹理读写/格式转换/nearest-linear 采样；Stage 2a mip explicit LOD=1、array、3D、Selected sampler；Stage 2b cube 六面、WRAP REPEAT/MIRROR_REPEAT、Selected buffer pointer；Stage 3 trilinear mip、SSBO store、float atomic FAdd CAS 循环、compare-depth EQUAL；Stage 4 compare-depth GREATER/LESS、vector float4 SSBO store/load；Stage 5 struct Pair SSBO、sampler const offset、RGBA16F half→float、非 compare depth sample；Stage 6 sampler MIN_LOD 钳位（cs47 PASS）、compare-depth + offset（cs48 硬件正确、oracle 反向需修）、嵌套结构体 SSBO（cs49 PASS）；Stage 7 Selected compare-depth sampler（cs50）、compare-depth 2D array slice（cs51）、动态 is_lod 分支（cs52）、gradient sampling `samgq`（cs53）全部 PASS。0396 实机 53 个 smoke case 中 52 个直接 PASS + cs48 为 oracle 反向（硬件实际行为与 cs38/cs39 语义一致）；Stage 8 修正 cs48 oracle（cs54 PASS）、sampler `MAX_LOD=0.0` 钳位显式 LOD=1→L0（cs55 PASS）、`LOD_BIAS=-1.0` 使显式 LOD=1→L0（cs56 PASS）、`sample_texture_cube_array` 2 slice×6 面（cs57 PASS）全部 PASS；Stage 9 sRGB 解码（cs58）、sampler CLAMP_TO_BORDER fast white/black（cs59/cs60）、sampler SWIZ=WZYX 通道反转（cs61）全部 PASS；Stage 10 BGRA8/BGRA8_sRGB 采样（cs62/cs63）、sampler CLAMP_TO_EDGE（cs64）、compare-depth LEQUAL/GEQUAL/NOTEQUAL（cs65/cs66/cs67）全部 PASS；Stage 11 sampler LOD_BIAS=+1.0（cs68）、compare NEVER/ALWAYS（cs69/cs70）、CLAMP_TO_BORDER 非 fast BCOLOR=0（cs71）、非对称梯度基线（cs72）、各向异性 16x（cs73）全部 PASS；Stage 12 A640 GMEM/CCU 参数与 sysmem↔gmem roundtrip（cs74/cs75）全部 PASS；Stage 13 A640 GMEM clear→store resolve 64×64 RGBA8（cs76）PASS。所有阶段预检通过、上游 `ci/sb16` 已提交到 0402（VM commit `098a3b8` / Windows cherry-pick `f330331`），`xnu-407` 已发布。
+- Stage 14 GMEM LOAD→STORE 首测暴露全量 4096 dword 检查与 window offset 问题；Stage 15 四用例矩阵排除 window/缓存/gmem_off 并确认 CLEAR→STORE 正常；Stage 16 暴露确定性 GMEM 地址别名（cs81 map 64 行）并定位 cs82–84 harness 偏移错配；Stage 17 修复偏移并用独立池偏移一次测 ctrl/RC3-only/full lrz2/full lrz0（待 CI/实机）。
 - 下一步候选（Stage 14 起）：① 按 [`docs/A650-PM4-DIFF.md`](A650-PM4-DIFF.md) 迁移 A640 tile planner / VSC PKT4 / GMEM load/store（Stage 13 已完成 resolve CLEAR/STORE 基础；用 MSAA / render-to-texture smoke 验证，是后续 3D 合成铺路）；② 按上游 `rust/backend-xnu-adreno/src/abi.rs` 为 `sweet_gpu` 补最小 ABI v2（BO map/import、SubmitManifestFlex、fence/queue），再接 `objc/NativeAdrenoMetalV2` bundle 与 arm64e PAC 方案；③ 对齐标准 bindless slot 映射（0–31 buffers、32–159 textures、160–175 samplers、176–191 constexpr sampler、192–199 framebuffer fetch、256+ argument buffers）。
 - 外部参考路线（用户提供，2026-12-30）：上游无非现成 A640 后端（仅 A740/A750；`dusrat9-cell/NativeMetal-a640` 为空仓），最接近为 `ye3912/NativeMetal-a650-ios16`（A650v2 + iOS 16、同 Mesa pin 85fda3b3）。建议先对 `cpp/pm4-a650/` 与 `src/nativemetal/a640_pm4/` 做差异表，吸收其 A6xx GMEM/CCU 状态切换、VSC PKT4、tile planner、descriptor/IbWriter、bindless base/缓存同步及 A6XX `*_TS` 事件经验，但把 `num_ccu=3`、192 KiB CCU、`TILE6_3`、LRZ 限制等硬编码替换为 A640 实测值，并用 MSAA/render-to-texture smoke 验证；ABI v2 参考上游 `rust/backend-xnu-adreno/src/abi.rs`（Method 1–21、SubmitManifestFlex/bootstrap、BO import、fence、coherency，16 KiB CPU 页+4 KiB GPU 页模型）为 `sweet_gpu` 补最小 ABI v2（BO map/import、SubmitManifestFlex、fence/queue），再接 `objc/NativeAdrenoMetalV2` bundle 与 arm64e PAC 方案；bindless slot 映射对齐上游（0–31 buffers、32–159 textures、160–175 samplers、176–191 constexpr sampler、192–199 framebuffer fetch、256+ argument buffers）。A740 的 PM4 寄存器序列/UBWC 4.0 DPU scanout/120Hz pacing 不直接搬用，显示继续走借 ABL 面板 + 低 4GB staging 槽。原 HotMetal2 生产主线不变；NativeMetal 不进入生产镜像，仅由诊断镜像 boot-arg `a640smoke=1` 门控。

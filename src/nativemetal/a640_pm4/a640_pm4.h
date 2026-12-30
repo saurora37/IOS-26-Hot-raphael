@@ -128,6 +128,18 @@ struct GmemLoadStoreDesc {
     uint32_t width = 64;        // must be multiple of 32 (gmem_align_w)
     uint32_t height = 64;       // must be multiple of 16 (gmem_align_h)
     uint32_t gmem_offset = 0x4000u; // byte offset in GMEM, multiple of 0x1000
+    // Stage 16: resolve bin geometry. RB_RESOLVE_CNTL_3.BINW/BINH is the
+    // render-pass tile (bin) size in pixels (0 = sysmem/no-binning, matching
+    // Mesa sysmem passes; 64x64 = single-tile RGBA8 64x64 GMEM render pass).
+    uint32_t bin_w = 0u;
+    uint32_t bin_h = 0u;
+    // Also emit GRAS_SC_BIN_CNTL and RB_CNTL with the same bin geometry
+    // (matching yf/A650 emit_a650_bin_size RENDERING_PASS + BUFFERS_IN_GMEM).
+    bool full_bin_size = false;
+    // Stage 17: LRZ_FEEDBACK_ZMODE_MASK value (bits 24..26 of GRAS/RB_CNTL
+    // and bits 21..23 of GRAS_SC_BIN_CNTL in packed form; helper shifts <<24).
+    // A6XX has_lrz_feedback=true uses 2 (EARLY_Z_LATE_Z); 0 disables.
+    uint32_t bin_lrz_feedback = 2u;
 };
 
 // Emit sysmem->gmem LOAD + drain + gmem->sysmem STORE + drain (assumes CCU

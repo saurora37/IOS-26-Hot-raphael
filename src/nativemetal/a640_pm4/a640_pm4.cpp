@@ -270,6 +270,24 @@ static void emit_gmem_sys_buffer(Ib &ib, const Buffer &buf) {
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_FLAG_BUFFER_BASE, {0u, 0u, 0u});
 }
 
+// Stage 16: encode RB_RESOLVE_CNTL_3 / GRAS_SC_BIN_CNTL / RB_CNTL bin geometry.
+// A6XX field packing: BINW = (px >> 5) & 0x3f, BINH = ((px >> 4) & 0x7f) << 8.
+// RENDERING_PASS=0, BUFFERS_IN_GMEM=0, LRZ_FEEDBACK_EARLY_Z_LATE_Z=2 (0x02000000).
+static uint32_t a640_bin_cntl_raw(uint32_t bin_w, uint32_t bin_h, uint32_t lrz_feedback) {
+    return ((bin_w >> 5) & 0x3fu) | (((bin_h >> 4) & 0x7fu) << 8) |
+           ((lrz_feedback & 0x7u) << 24);
+}
+
+static void emit_gmem_resolve_bin(Ib &ib, const GmemLoadStoreDesc &d) {
+    if (d.full_bin_size) {
+        const uint32_t v = a640_bin_cntl_raw(d.bin_w, d.bin_h, d.bin_lrz_feedback);
+        ib.pkt4(0x80a1u, v); // GRAS_SC_BIN_CNTL
+        ib.pkt4(0x8800u, v); // RB_CNTL
+    }
+    const uint32_t rc3 = ((d.bin_w >> 5) & 0x3fu) | (((d.bin_h >> 4) & 0x7fu) << 8);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_3, rc3);
+}
+
 static bool emit_gmem_load_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
     if (!valid_r2d_buffer(d.src, d.width, d.height)) return false;
     if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return false;
@@ -277,6 +295,7 @@ static bool emit_gmem_load_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
         0u | (0u << 16),
         (d.width - 1) | ((d.height - 1) << 16),
     };
+    emit_gmem_resolve_bin(ib, d);
     ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
     ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
@@ -299,6 +318,7 @@ static bool emit_gmem_store_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
         0u | (0u << 16),
         (d.width - 1) | ((d.height - 1) << 16),
     };
+    emit_gmem_resolve_bin(ib, d);
     ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
     ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
