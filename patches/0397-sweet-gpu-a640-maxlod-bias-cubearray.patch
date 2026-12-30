@@ -1,0 +1,356 @@
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -6496,6 +6496,130 @@
+     0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
+ };
+ 
++/* ---- 0397: Stage 8 sampler MAX_LOD / LOD_BIAS / cube array (a640smoke=1) ---- */
++#define A640_IB4Y_BIN_DWORDS 64u
++#define A640_IB4Y_INSTRLEN 2u
++#define A640_IB4Y_CONSTLEN 4u
++#define A640_IB4Y_MAX_REG 5
++#define A640_IB4Y_MAX_HALF_REG -1
++#define A640_IB4Y_BRANCHSTACK 0u
++#define A640_IB4Y_EARLY_PREAMBLE 0
++#define A640_IB4Y_MERGEDREGS 1
++#define A640_IB4Y_DOUBLE_THREADSIZE 1
++#define A640_IB4Y_SHARED_SIZE 4352u
++#define A640_IB4Y_LOCAL_ID_REGID 0x00u
++#define A640_IB4Y_WGID_REGID 0xfcu
++#define A640_IB4Y_NUAV 1u
++#define A640_IB4Y_NUM_SAMP 0
++#define A640_IB4Y_BINDLESS_TEX 1
++#define A640_IB4Y_BINDLESS_SAMP 1
++#define A640_IB4Y_BINDLESS_IBO 1
++#define A640_IB4Y_BINDLESS_UBO 0
++#define A640_IB4Y_IMM_BASE_VEC4 0u
++#define A640_IB4Y_IMM_COUNT 4u
++static const uint32_t a640_ib4y_imm[] = {0x3f800000u,0xbf800000u,0x00000000u,0x00000000u};
++#define A640_IB4Y_IN_OFF 0x1cb0000ULL
++#define A640_IB4Y_OUT_OFF 0x1ca0000ULL
++#define A640_IB4Y_DESC_OFF 0x1ca1000ULL
++#define A640_IB4Y_BIN_OFF 0x1ca2000ULL
++#define A640_IB4Y_IN_IOVA 0x11cb0000ULL
++#define A640_IB4Y_OUT_IOVA 0x11ca0000ULL
++#define A640_IB4Y_DESC_IOVA 0x11ca1000ULL
++#define A640_IB4Y_BIN_IOVA 0x11ca2000ULL
++#define A640_IB4Y_DESC_DWORDS 512u
++#define A640_IB4Y_IB_DWORDS 101u
++static const uint32_t a640_ib4y_desc[] = {
++    0x00060920u,0x00000040u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x20806880u,0x00040008u,0x40004000u,0x00000001u,0x11cb0000u,0x00040000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x20806880u,0x00080010u,0x20008000u,0x00000001u,0x11ca0000u,0x00020000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4y_bin[] = {
++    0x20080000u,0x42904906u,0x200c0001u,0x42900005u,0x20010000u,0x43900008u,0x00000006u,0x2008c004u,
++    0x00072001u,0x42400014u,0x00000007u,0x2008c009u,0x00060007u,0x43a0400bu,0x10011000u,0x64828007u,
++    0x00000008u,0x200c4008u,0x10011000u,0x64820006u,0x00140006u,0x4380400cu,0x00000000u,0x204cc011u,
++    0x00071002u,0x6485800fu,0x28010008u,0x40100010u,0x10020006u,0x6484800du,0x10028007u,0x6486080eu,
++    0x00000000u,0x00000200u,0xc200221bu,0xa14b1f12u,0x00677b00u,0xd0220412u,0x00000000u,0x03000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++    0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,
++};
++static const uint32_t a640_ib4y_ib[] = {
++    0x70460001u,0x00000031u,0x70268000u,0x70e30001u,0x00000000u,0x48ae0401u,0x00000000u,0x40ae0f01u,
++    0x0000003fu,0x40b60501u,0x00000044u,0x48b18201u,0x00000000u,0x40a9a801u,0x00000000u,0x40ab0001u,
++    0x00000005u,0x40b18301u,0x00000000u,0x40b30901u,0x000000a2u,0x48ab2001u,0x00000000u,0x40bb0801u,
++    0x00000060u,0x40b98701u,0x00000101u,0x48a9bb01u,0x00420307u,0x40a9b001u,0x80100300u,0x40a9bc01u,
++    0x00000002u,0x40a9b301u,0x00000000u,0x48a9b402u,0x11ca2000u,0x00000000u,0x40a9b601u,0x00000000u,
++    0x48a9b702u,0x00000000u,0x00000000u,0x40a9b901u,0x00000000u,0x48a9bd01u,0x00000000u,0x48a9b101u,
++    0x00000004u,0x48b99701u,0x00fcfcfcu,0x48b99801u,0x000002fcu,0x48a9e802u,0x11ca1003u,0x00000000u,
++    0x40b9c002u,0x11ca1003u,0x00000000u,0x40bb0801u,0x00003e60u,0x70348003u,0x00b60000u,0x11ca2000u,
++    0x00000000u,0x70340007u,0x00744000u,0x00000000u,0x00000000u,0x3f800000u,0xbf800000u,0x00000000u,
++    0x00000000u,0x70e50001u,0x00000008u,0x40b99001u,0x0000f03fu,0x48b99101u,0x00000010u,0x48b99201u,
++    0x00000000u,0x40b99301u,0x00000010u,0x48b99401u,0x00000000u,0x40b99501u,0x00000001u,0x40b99601u,
++    0x00000000u,0x70b30004u,0x00000000u,0x00000001u,0x00000001u,0x00000001u,0x70268000u,0x70460004u,
++    0x00000004u,0x11c20900u,0x00000000u,0x00000000u,0x70268000u,
++};
++
+ static void
+ a640_smoke_run(void)
+ {
+@@ -9426,6 +9550,222 @@
+ 			    ib7x_pass ? "PASS" : "FAIL");
+ 			rc = ib7x_rc;
+ 		}
++
++		/* ---- 0397: Stage 8 cs54 corrected cs48 oracle: compare_depth_2d GREATER + offset (1,0), expect R=1 iff (x&7)==7 ---- */
++		if (rc == 0) {
++			static uint8_t ib8a_in[1024], ib8a_out[4096];
++			uint32_t ib8a_bad = 0, ib8a_first = 0xFFFFFFFFu, ib8a_got = 0, ib8a_want = 0;
++			memset(ib8a_in, 0, sizeof(ib8a_in));
++			for (uint32_t y = 0; y < 8u; y++) {
++				for (uint32_t x = 0; x < 8u; x++)
++					a640_ib4_put32(ib8a_in, (y * 16u + x) * 4u, 4u * y + x + 1u);
++			}
++			memset(ib8a_out, 0x5A, sizeof(ib8a_out));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib8a_in, sizeof(ib8a_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8a_out, sizeof(ib8a_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), a640_ib4s_desc, sizeof(a640_ib4s_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4s_bin, sizeof(a640_ib4s_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4s_ib, sizeof(a640_ib4s_ib));
++			int ib8a_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4s_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8a_out, sizeof(ib8a_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib8a_out[k * 16u + c * 4u], 4);
++						uint32_t want = (c == 0 && (x & 7u) == 7u) ? a640_ibz_fbits_u32(1u) : 0u;
++						if (got != want) {
++							if (ib8a_bad == 0) { ib8a_first = k * 4u + c; ib8a_got = got; ib8a_want = want; }
++							ib8a_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib8a_o0, ib8a_o1, ib8a_o2, ib8a_o3, ib8a_e0, ib8a_e1, ib8a_e2, ib8a_e3;
++			memcpy(&ib8a_o0, &ib8a_out[0], 4); memcpy(&ib8a_o1, &ib8a_out[4], 4);
++			memcpy(&ib8a_o2, &ib8a_out[8], 4); memcpy(&ib8a_o3, &ib8a_out[12], 4);
++			memcpy(&ib8a_e0, &ib8a_out[4080], 4); memcpy(&ib8a_e1, &ib8a_out[4084], 4);
++			memcpy(&ib8a_e2, &ib8a_out[4088], 4); memcpy(&ib8a_e3, &ib8a_out[4092], 4);
++			bool ib8a_pass = ib8a_rc == 0 && ib8a_bad == 0;
++			a6_log("A640SMOKE: cs54 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (Stage8 corrected cs48 oracle: sample_compare_depth_2d.f32 GREATER + AIR const offset (1,0) on 8x8 FMT6_32_FLOAT depth=4*y+x+1, sampler 0x00060920/0x00040008, ref=4*iy+ix+1+((x>>2)&1); A640 ref>depth semantics -> boundary col x&7==7 wraps offset to ix=0 depth=base-7, ref=base+1 -> R=1.0 iff (x&7)==7, G=B=A=0; out_end R=1.0)\n",
++			    ib8a_rc, ib8a_bad, ib8a_first, ib8a_got, ib8a_want,
++			    ib8a_o0, ib8a_o1, ib8a_o2, ib8a_o3, ib8a_e0, ib8a_e1, ib8a_e2, ib8a_e3,
++			    ib8a_pass ? "PASS" : "FAIL");
++			rc = ib8a_rc;
++		}
++
++		/* ---- 0397: Stage 8 cs55 sampler MAX_LOD=0.0 clamp with shader explicit LOD=1.0 ---- */
++		if (rc == 0) {
++			static uint8_t ib8b_in[2048], ib8b_out[4096];
++			static uint32_t ib8b_desc[512];
++			uint32_t ib8b_bad = 0, ib8b_first = 0xFFFFFFFFu, ib8b_got = 0, ib8b_want = 0;
++			memset(ib8b_in, 0, sizeof(ib8b_in));
++			a640_ib3_fill_const8(ib8b_in, 0u);
++			for (uint32_t y = 0; y < 4u; y++) {
++				for (uint32_t x = 0; x < 4u; x++) {
++					uint32_t k = y * 4u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t fb = a640_ibz_fbits_u32(a640_ib3_l1_c(x, y, c));
++						memcpy(&ib8b_in[1024u + k * 16u + c * 4u], &fb, 4);
++					}
++				}
++			}
++			memcpy(ib8b_desc, a640_ib4q_desc, sizeof(a640_ib4q_desc));
++			ib8b_desc[1] = 0x00000000u; /* MIN_LOD=0.0 MAX_LOD=0.0 */
++			memset(ib8b_out, 0x5A, sizeof(ib8b_out));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib8b_in, sizeof(ib8b_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8b_out, sizeof(ib8b_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), ib8b_desc, sizeof(ib8b_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4q_bin, sizeof(a640_ib4q_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4q_ib, sizeof(a640_ib4q_ib));
++			int ib8b_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4q_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8b_out, sizeof(ib8b_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib8b_out[k * 16u + c * 4u], 4);
++						uint32_t want = a640_ibz_fbits_u32(7u);
++						if (got != want) {
++							if (ib8b_bad == 0) { ib8b_first = k * 4u + c; ib8b_got = got; ib8b_want = want; }
++							ib8b_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib8b_o0, ib8b_o1, ib8b_o2, ib8b_o3, ib8b_e0, ib8b_e1, ib8b_e2, ib8b_e3;
++			memcpy(&ib8b_o0, &ib8b_out[0], 4); memcpy(&ib8b_o1, &ib8b_out[4], 4);
++			memcpy(&ib8b_o2, &ib8b_out[8], 4); memcpy(&ib8b_o3, &ib8b_out[12], 4);
++			memcpy(&ib8b_e0, &ib8b_out[4080], 4); memcpy(&ib8b_e1, &ib8b_out[4084], 4);
++			memcpy(&ib8b_e2, &ib8b_out[4088], 4); memcpy(&ib8b_e3, &ib8b_out[4092], 4);
++			bool ib8b_pass = ib8b_rc == 0 && ib8b_bad == 0;
++			a6_log("A640SMOKE: cs55 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (Stage8 sampler MAX_LOD clamp: word1=0x00000000 MIN_LOD=0.0 MAX_LOD=0.0 with shader explicit LOD=1.0 on 2-level mip 8x8 const7.0 vs 4x4 L1 grad at +1024: if HW clamps explicit lod to MAX_LOD expect L0 const 7.0 all channels PASS else L1 grad FAIL)\n",
++			    ib8b_rc, ib8b_bad, ib8b_first, ib8b_got, ib8b_want,
++			    ib8b_o0, ib8b_o1, ib8b_o2, ib8b_o3, ib8b_e0, ib8b_e1, ib8b_e2, ib8b_e3,
++			    ib8b_pass ? "PASS" : "FAIL");
++			rc = ib8b_rc;
++		}
++
++		/* ---- 0397: Stage 8 cs56 sampler LOD_BIAS=-1.0 applied to shader explicit LOD=1.0 ---- */
++		if (rc == 0) {
++			static uint8_t ib8c_in[2048], ib8c_out[4096];
++			static uint32_t ib8c_desc[512];
++			uint32_t ib8c_bad = 0, ib8c_first = 0xFFFFFFFFu, ib8c_got = 0, ib8c_want = 0;
++			memset(ib8c_in, 0, sizeof(ib8c_in));
++			a640_ib3_fill_const8(ib8c_in, 0u);
++			for (uint32_t y = 0; y < 4u; y++) {
++				for (uint32_t x = 0; x < 4u; x++) {
++					uint32_t k = y * 4u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t fb = a640_ibz_fbits_u32(a640_ib3_l1_c(x, y, c));
++						memcpy(&ib8c_in[1024u + k * 16u + c * 4u], &fb, 4);
++					}
++				}
++			}
++			memcpy(ib8c_desc, a640_ib4q_desc, sizeof(a640_ib4q_desc));
++			ib8c_desc[0] = 0xF8060920u; /* LOD_BIAS=-1.0 (field -256<<19) */
++			ib8c_desc[1] = 0x00040000u; /* MIN_LOD=0.0 MAX_LOD=4.0 */
++			memset(ib8c_out, 0x5A, sizeof(ib8c_out));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_IN_OFF), ib8c_in, sizeof(ib8c_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8c_out, sizeof(ib8c_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_DESC_OFF), ib8c_desc, sizeof(ib8c_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB5_BIN_OFF), a640_ib4q_bin, sizeof(a640_ib4q_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4q_ib, sizeof(a640_ib4q_ib));
++			int ib8c_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4q_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB5_OUT_OFF), ib8c_out, sizeof(ib8c_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib8c_out[k * 16u + c * 4u], 4);
++						uint32_t want = a640_ibz_fbits_u32(7u);
++						if (got != want) {
++							if (ib8c_bad == 0) { ib8c_first = k * 4u + c; ib8c_got = got; ib8c_want = want; }
++							ib8c_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib8c_o0, ib8c_o1, ib8c_o2, ib8c_o3, ib8c_e0, ib8c_e1, ib8c_e2, ib8c_e3;
++			memcpy(&ib8c_o0, &ib8c_out[0], 4); memcpy(&ib8c_o1, &ib8c_out[4], 4);
++			memcpy(&ib8c_o2, &ib8c_out[8], 4); memcpy(&ib8c_o3, &ib8c_out[12], 4);
++			memcpy(&ib8c_e0, &ib8c_out[4080], 4); memcpy(&ib8c_e1, &ib8c_out[4084], 4);
++			memcpy(&ib8c_e2, &ib8c_out[4088], 4); memcpy(&ib8c_e3, &ib8c_out[4092], 4);
++			bool ib8c_pass = ib8c_rc == 0 && ib8c_bad == 0;
++			a6_log("A640SMOKE: cs56 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (Stage8 sampler LOD_BIAS=-1.0: word0=0xF8060920 bits19..31=-256 fixed8, word1=0x00040000 MIN0 MAX4.0, shader explicit LOD=1.0 on 2-level mip: if HW adds bias before clamp expect lod=0 -> L0 const 7.0 PASS else L1 grad FAIL)\n",
++			    ib8c_rc, ib8c_bad, ib8c_first, ib8c_got, ib8c_want,
++			    ib8c_o0, ib8c_o1, ib8c_o2, ib8c_o3, ib8c_e0, ib8c_e1, ib8c_e2, ib8c_e3,
++			    ib8c_pass ? "PASS" : "FAIL");
++			rc = ib8c_rc;
++		}
++
++		/* ---- 0397: Stage 8 cs57 AIR sample_texture_cube_array slice=x&1 on 2 slices x 6 faces ---- */
++		if (rc == 0) {
++			static uint8_t ib8d_in[49152], ib8d_out[4096];
++			uint32_t ib8d_bad = 0, ib8d_first = 0xFFFFFFFFu, ib8d_got = 0, ib8d_want = 0;
++			memset(ib8d_in, 0, sizeof(ib8d_in));
++			for (uint32_t f = 0; f < 6u; f++) a640_ib4_fill_cube_face(ib8d_in, f);
++			for (uint32_t f = 0; f < 6u; f++) {
++				for (uint32_t k = 0; k < 64u; k++) {
++					for (uint32_t c = 0; c < 4u; c++) {
++						a640_ib4_put32(ib8d_in, 24576u + f * 4096u + k * 16u + c * 4u, 100u + c * 10u + f);
++					}
++				}
++			}
++			memset(ib8d_out, 0x5A, sizeof(ib8d_out));
++			memset(zero, 0, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB4Y_IN_OFF), ib8d_in, sizeof(ib8d_in));
++			a6_write(a6_pool_pa(&gpu, A640_IB4Y_OUT_OFF), ib8d_out, sizeof(ib8d_out));
++			a6_write(a6_pool_pa(&gpu, A640_IB4Y_DESC_OFF), a640_ib4y_desc, sizeof(a640_ib4y_desc));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_SCR_OFF), zero, sizeof(zero));
++			a6_write(a6_pool_pa(&gpu, A640_IB4Y_BIN_OFF), a640_ib4y_bin, sizeof(a640_ib4y_bin));
++			a6_write(a6_pool_pa(&gpu, A640_SMOKE_IB_OFF), a640_ib4y_ib, sizeof(a640_ib4y_ib));
++			int ib8d_rc = a6_submit_ib(&gpu, a6_pool_va(A640_SMOKE_IB_OFF),
++			    (uint32_t)(sizeof(a640_ib4y_ib) / 4), 2000);
++			a6_read(a6_pool_pa(&gpu, A640_IB4Y_OUT_OFF), ib8d_out, sizeof(ib8d_out));
++			for (uint32_t y = 0; y < 16u; y++) {
++				for (uint32_t x = 0; x < 16u; x++) {
++					uint32_t face;
++					if (y < 8u) face = (x < 8u) ? 0u : 1u;
++					else if (x < 8u) face = (y < 12u) ? 2u : 3u;
++					else face = (y < 12u) ? 4u : 5u;
++					uint32_t slice = x & 1u;
++					uint32_t k = y * 16u + x;
++					for (uint32_t c = 0; c < 4u; c++) {
++						uint32_t got;
++						memcpy(&got, &ib8d_out[k * 16u + c * 4u], 4);
++						uint32_t want = a640_ibz_fbits_u32((slice ? 100u : 10u) + c * 10u + face);
++						if (got != want) {
++							if (ib8d_bad == 0) { ib8d_first = k * 4u + c; ib8d_got = got; ib8d_want = want; }
++							ib8d_bad++;
++						}
++					}
++				}
++			}
++			uint32_t ib8d_o0, ib8d_o1, ib8d_o2, ib8d_o3, ib8d_e0, ib8d_e1, ib8d_e2, ib8d_e3;
++			memcpy(&ib8d_o0, &ib8d_out[0], 4); memcpy(&ib8d_o1, &ib8d_out[4], 4);
++			memcpy(&ib8d_o2, &ib8d_out[8], 4); memcpy(&ib8d_o3, &ib8d_out[12], 4);
++			memcpy(&ib8d_e0, &ib8d_out[4080], 4); memcpy(&ib8d_e1, &ib8d_out[4084], 4);
++			memcpy(&ib8d_e2, &ib8d_out[4088], 4); memcpy(&ib8d_e3, &ib8d_out[4092], 4);
++			bool ib8d_pass = ib8d_rc == 0 && ib8d_bad == 0;
++			a6_log("A640SMOKE: cs57 rc=%d bad=%u/1024 first=%u got=0x%08x want=0x%08x out0=0x%08x,0x%08x,0x%08x,0x%08x out_end=0x%08x,0x%08x,0x%08x,0x%08x %s (Stage8 AIR sample_texture_cube_array.v4f32: 8x8 RGBA32F CUBE depth=2 slices array_pitch4096, slice=x&1, 6 face dirs by quadrant; slice0 faces 10+10c+f, slice1 faces 100+10c+f; expect out0=(10,20,30,40), out_end=(105,115,125,135))\n",
++			    ib8d_rc, ib8d_bad, ib8d_first, ib8d_got, ib8d_want,
++			    ib8d_o0, ib8d_o1, ib8d_o2, ib8d_o3, ib8d_e0, ib8d_e1, ib8d_e2, ib8d_e3,
++			    ib8d_pass ? "PASS" : "FAIL");
++			rc = ib8d_rc;
++		}
+ 	}
+ }
+ 

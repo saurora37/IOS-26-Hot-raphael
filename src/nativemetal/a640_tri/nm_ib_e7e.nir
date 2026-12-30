@@ -1,0 +1,48 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e7e
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x21
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x00000001)
+    div 32     %2 = iand %0.x, %1 (0x1)
+    con 32     %3 = load_const (0x00000008)
+    div 1      %4 = ult %0.x, %3 (0x8)
+    div 1      %5 = ult %0.y, %3 (0x8)
+    con 32     %6 = load_const (0x0000000c = 12)
+    div 1      %7 = ult %0.y, %6 (0xc)
+    con 32     %8 = load_const (0x3f800000 = 1.000000)
+    con 32     %9 = load_const (0xbf800000 = -1.000000)
+    div 32    %10 = bcsel %4, %8 (0x3f800000), %9 (0xbf800000)
+    con 32    %11 = load_const (0x00000000 = 0.000000)
+    div 32    %12 = bcsel %5, %10, %11 (0x0)
+    div 32    %13 = bcsel %7, %8 (0x3f800000), %9 (0xbf800000)
+    div 1     %14 = inot %5
+    div 1     %15 = iand %4, %14
+    div 32    %16 = bcsel %15, %13, %11 (0x0)
+    div 1     %17 = ior %5, %4
+    div 32    %18 = bcsel %17, %11 (0x0), %13
+    div 32    %19 = u2f32 %2 // no-reassoc
+    con 32    %20 = @bindless_resource_ir3 (%1 (0x1)) (desc_set=0)
+    con 32    %21 = @bindless_resource_ir3 (%11 (0x0)) (desc_set=0)
+    con 32    %22 = load_const (0x3f000000 = 0.500000)
+    div 32    %23 = fadd %19, %22 (0.500000)
+    div 32x4  %24 = vec4 %12, %16, %18, %23
+    div 32x4  %25 = (float32)txl %20 (texture_handle), %21 (sampler_handle), %24 (coord), %11 (0.000000) (lod), 0 (texture), 0 (sampler), Cube
+    div 32x4  %26 = vec4 %0.x, %0.y, %11 (0x0), %11 (0x0)
+    con 32    %27 = load_const (0x00000002 = 0.000000)
+    con 32    %28 = @bindless_resource_ir3 (%27 (0x2)) (desc_set=0)
+                    @bindless_image_store (%28, %26, %11 (0x0), %25, %11 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b1
+    block b1:
+}
+
