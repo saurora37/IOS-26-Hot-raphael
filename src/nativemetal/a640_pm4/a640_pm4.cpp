@@ -174,18 +174,29 @@ static void emit_resolve_drain(Ib &ib, uint64_t ts_iova) {
     ib.pkt7(CP_WAIT_FOR_IDLE, {});
 }
 
+// Validate a GMEM resolve rectangle (32x16 alignment / 0x1000 offset alignment).
+static bool valid_gmem_range(uint32_t width, uint32_t height, uint32_t gmem_offset) {
+    if (width == 0 || height == 0 || width > 16384 || height > 16384) return false;
+    if ((width % kA640TileAlignW) != 0 || (height % kA640TileAlignH) != 0) return false;
+    if (gmem_offset & (kA640GmemAlignBytes - 1)) return false;
+    uint64_t bytes = static_cast<uint64_t>(width) * height * 4u;
+    return static_cast<uint64_t>(gmem_offset) + bytes <= kA640GmemUsableBytes;
+}
+
 bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d) {
     if (!valid_r2d_buffer(d.dst, d.width, d.height)) return false;
     if (d.width == 0 || d.height == 0 || d.width > 16384 || d.height > 16384) return false;
     if ((d.width % kA640TileAlignW) != 0 || (d.height % kA640TileAlignH) != 0) return false;
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return false;
 
     const uint32_t x1 = 0, y1 = 0, x2 = d.width - 1, y2 = d.height - 1;
     const uint32_t cntl12[2] = {
         x1 | (y1 << 16),
         x2 | (y2 << 16),
     };
-    // Clear in GMEM at offset 0. RB_RESOLVE_GMEM_BUFFER_BASE takes the GMEM
-    // offset (Mesa A6XX passes tu_attachment_gmem_offset directly, no gmem_base).
+    // Clear in GMEM at d.gmem_offset. RB_RESOLVE_GMEM_BUFFER_BASE takes the
+    // GMEM offset (Mesa A6XX passes tu_attachment_gmem_offset directly, no gmem_base).
+    ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
     ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
             static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
@@ -196,7 +207,7 @@ bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d) {
     ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
             static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
                 .type = BLIT_EVENT_CLEAR, .clear_mask = 0xFu, .buffer_id = 0u).value));
-    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, d.gmem_offset);
     ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
     // FMT6_8_8_8_8_UNORM clear value is packed RGBA8 in DW0; DW1..3 are zero.
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CLEAR_COLOR_DW0,
@@ -205,6 +216,7 @@ bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d) {
     emit_resolve_drain(ib, d.scratch_iova);
 
     // Store GMEM -> linear RGBA8 sysmem.
+    ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
     ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
             static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
@@ -226,7 +238,7 @@ bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d) {
                    static_cast<uint32_t>(d.dst.iova >> 32),
                    pitch});
     ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_FLAG_BUFFER_BASE, {0u, 0u, 0u});
-    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, d.gmem_offset);
     emit_ev(ib, kEvCcuResolve);
     emit_resolve_drain(ib, d.scratch_iova);
     return true;
@@ -237,6 +249,84 @@ std::vector<uint32_t> build_gmem_clear_store_ib(const GmemClearStoreDesc &d) {
     emit_r2d_init(ib, d.scratch_iova);
     emit_ccu_transition(ib, true, d.scratch_iova);
     if (!emit_gmem_clear_store(ib, d)) return {};
+    emit_ccu_transition(ib, false, d.scratch_iova);
+    return ib.words;
+}
+
+// ---- Stage 14: GMEM sysmem->gmem LOAD + store roundtrip ----
+static void emit_gmem_sys_buffer(Ib &ib, const Buffer &buf) {
+    const uint32_t sys_info =
+        static_cast<uint32_t>(A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO(
+            .tile_mode = TILE6_LINEAR, .flags = false, .samples = MSAA_ONE,
+            .color_swap = WZYX, .color_format = FMT6_8_8_8_8_UNORM).value);
+    const uint32_t pitch = static_cast<uint32_t>(
+        A6XX_RB_RESOLVE_SYSTEM_BUFFER_PITCH(
+            .rb_resolve_system_buffer_pitch = buf.pitch).value);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO,
+                  {sys_info,
+                   static_cast<uint32_t>(buf.iova),
+                   static_cast<uint32_t>(buf.iova >> 32),
+                   pitch});
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_FLAG_BUFFER_BASE, {0u, 0u, 0u});
+}
+
+static bool emit_gmem_load_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
+    if (!valid_r2d_buffer(d.src, d.width, d.height)) return false;
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return false;
+    const uint32_t cntl12[2] = {
+        0u | (0u << 16),
+        (d.width - 1) | ((d.height - 1) << 16),
+    };
+    ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
+                .type = BLIT_EVENT_LOAD, .sample_0 = false, .depth = false,
+                .clear_mask = 0u, .buffer_id = 0u).value));
+    emit_gmem_sys_buffer(ib, d.src);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, d.gmem_offset);
+    emit_ev(ib, kEvCcuResolve);
+    return true;
+}
+
+static bool emit_gmem_store_resolve(Ib &ib, const GmemLoadStoreDesc &d) {
+    if (!valid_r2d_buffer(d.dst, d.width, d.height)) return false;
+    if (!valid_gmem_range(d.width, d.height, d.gmem_offset)) return false;
+    const uint32_t cntl12[2] = {
+        0u | (0u << 16),
+        (d.width - 1) | ((d.height - 1) << 16),
+    };
+    ib.pkt4(REG_A6XX_RB_RESOLVE_WINDOW_OFFSET, 0u);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
+                .type = BLIT_EVENT_STORE, .sample_0 = false, .depth = false,
+                .clear_mask = 0u, .buffer_id = 0u).value));
+    emit_gmem_sys_buffer(ib, d.dst);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, d.gmem_offset);
+    emit_ev(ib, kEvCcuResolve);
+    return true;
+}
+
+bool emit_gmem_load_store(Ib &ib, const GmemLoadStoreDesc &d) {
+    if (!emit_gmem_load_resolve(ib, d)) return false;
+    emit_resolve_drain(ib, d.scratch_iova);
+    if (!emit_gmem_store_resolve(ib, d)) return false;
+    emit_resolve_drain(ib, d.scratch_iova);
+    return true;
+}
+
+std::vector<uint32_t> build_gmem_load_store_ib(const GmemLoadStoreDesc &d) {
+    Ib ib;
+    emit_r2d_init(ib, d.scratch_iova);
+    emit_ccu_transition(ib, true, d.scratch_iova);
+    if (!emit_gmem_load_store(ib, d)) return {};
     emit_ccu_transition(ib, false, d.scratch_iova);
     return ib.words;
 }

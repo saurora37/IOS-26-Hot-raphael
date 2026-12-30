@@ -106,6 +106,7 @@ struct GmemClearStoreDesc {
     // Packed RB_RESOLVE_CLEAR_COLOR_DW0 for FMT6_8_8_8_8_UNORM (RGBA8):
     // R | G<<8 | B<<16 | A<<24. Default 0x44332211 -> memory bytes 11 22 33 44.
     uint32_t clear_rgba = 0x44332211u;
+    uint32_t gmem_offset = 0u;  // byte offset in GMEM, multiple of 0x1000
 };
 
 // Emit clear+store resolve sequence only (assumes CCU already in gmem mode).
@@ -114,6 +115,28 @@ bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d);
 // Complete IB: r2d/sysmem init -> CCU to gmem -> clear GMEM -> store to sysmem
 // -> CCU back to sysmem.
 std::vector<uint32_t> build_gmem_clear_store_ib(const GmemClearStoreDesc &d);
+
+// ---- Stage 14: A640 GMEM sysmem->gmem LOAD + store roundtrip smoke ----
+// Loads a 32x16-aligned linear RGBA8 sysmem buffer into GMEM at gmem_offset via
+// RB_RESOLVE_OPERATION TYPE=BLIT_EVENT_LOAD(3), drains the CCU, then stores the
+// same GMEM range back to linear RGBA8 sysmem via BLIT_EVENT_STORE(0). Verifies
+// the load side of the GMEM path and a non-zero attachment offset.
+struct GmemLoadStoreDesc {
+    Buffer src;                 // RGBA8 linear sysmem source, pitch multiple of 64
+    Buffer dst;                 // RGBA8 linear sysmem destination, pitch multiple of 64
+    uint64_t scratch_iova = 0;  // >= 0x1000 bytes: border@+0x800, event TS@+0x900
+    uint32_t width = 64;        // must be multiple of 32 (gmem_align_w)
+    uint32_t height = 64;       // must be multiple of 16 (gmem_align_h)
+    uint32_t gmem_offset = 0x4000u; // byte offset in GMEM, multiple of 0x1000
+};
+
+// Emit sysmem->gmem LOAD + drain + gmem->sysmem STORE + drain (assumes CCU
+// already in gmem mode).
+bool emit_gmem_load_store(Ib &ib, const GmemLoadStoreDesc &d);
+
+// Complete IB: r2d/sysmem init -> CCU to gmem -> load/store roundtrip -> CCU
+// back to sysmem.
+std::vector<uint32_t> build_gmem_load_store_ib(const GmemLoadStoreDesc &d);
 
 // Host-side structural validation of an IB stream: walks pkt4/pkt7 packets,
 // checks header parity and bounds, returns false and sets err on corruption.
