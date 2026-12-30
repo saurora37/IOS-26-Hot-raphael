@@ -720,12 +720,13 @@ SWEET GPU: bring-up done, GPU ready in 285 ms (pool 0x108400000)
 - 实机 `log440.txt`：cs81 `base_bin0` FAIL `bad=3840/4096`，新增 64 行 map 采样完整暴露确定性地址置换：`src_y = 0x3c | (y & 3)`（输出每 4 行只重复源行 60..63），`src_x = x ^ 0x10` 当 `(y & 0x10)==0`（否则 `src_x=x`）；4096 dword 仅 256 个唯一源值，属非双射地址别名，方向仍指向 bin 几何未设置导致的 GMEM 布局异常。
 - cs82–cs84 全 `bad=4096/4096` 且全 sentinel `0xd00df00d`：核实为测试 harness 地址错配（generator 的 SRC/DST 与 block 检查偏移差一个槽），不是 RC3/full bin 的证伪。Stage 17 必须修正偏移并做预检一致性校验。
 
-## Stage 17：GMEM LOAD/STORE 固定偏移 bin geometry 矩阵（0406，CI/实机待验）
+## Stage 17：GMEM LOAD/STORE 固定偏移 bin geometry 矩阵（0406，实机 PASS）
 
 目标：修复 harness 偏移错配，换用全新独立池偏移，一次测四个用例：cs85 `ctrl_bin0`（bin0 对照）、cs86 `rc3_64`（仅 RC3 64×64）、cs87 `full64_lrz2`（三寄存器 64×64，LRZ feedback=2）、cs88 `full64_lrz0`（三寄存器 64×64，LRZ feedback=0）。所有 SRC/DST 使用未重叠 0x4000 槽：`0x1D00000/0x1D04000`、`0x1D08000/0x1D0C000`、`0x1D10000/0x1D14000`、`0x1D18000/0x1D1C000`，IB 内 IOVA 从 `0x10000000` 起（`0x11D00000` 等）。
 
 - `a640_pm4` 增 `bin_lrz_feedback`（默认 2，测试覆盖 0），`gen_kernel_ib.cpp` 生成 4 个新数组；`make0406.py`/`stage17_block.c`/`preupload_check_0406.py` 校验 IB 与 block 地址逐项一致（src/dst/RC3/GRAS/RB/pitch/ports）。
-- 结果：待 xnu CI 与实机取证后回填（`log441.txt`）。
+- 结果（xnu-411 / shim-441 / `D:\hktmp\log441.txt`）：cs85 `ctrl_bin0_fix` FAIL `bad=3840/4096 first=0`，`d0=0x513c102d d1=0x513c112d d16=0x513c002d d32=0x513c302d d63=0x513c2f2d d64=0x513d102d dlast=0x513f3f2d`（固定偏移下精确复现 Stage15/16 的确定性地址别名）；cs86 `rc3_64_fix` PASS `bad=0/4096 first=4294967295 d0=0x5100002d d1=0x5100012d d16=0x5100102d d32=0x5100202d d63=0x51003f2d d64=0x5101002d dlast=0x513f3f2d ts=0x00000000,0x00000000`；cs87 `full64_lrz2_fix` PASS 同值；cs88 `full64_lrz0_fix` PASS 同值。
+- 结论：`RB_RESOLVE_CNTL_3(0x88d3)` 的 bin 几何（64×64 RGBA8 raw `0x402`）是 GMEM LOAD/STORE resolve 正确性的**必要且充分条件**；仅写 `GRAS_SC_BIN_CNTL/RB_CNTL` 完整 bin 配置亦 PASS，LRZ feedback=2/0 均 PASS，说明当前单 tile resolve 路径不依赖 LRZ feedback/渲染模式位；实现上必须给 `RB_RESOLVE_CNTL_3` 传入真实 bin/tile 尺寸，不能留 0。`GPU ready in 316 ms`，无 GPU hang/SMMU fault/reset；`cs76` CLEAR→STORE 等历史用例保持 PASS。Stage17 打通 GMEM LOAD→STORE，下一步可进入 GMEM 颜色目标的完整 render pass / render-to-texture。
 
 ## 当前结论与下一步
 

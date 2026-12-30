@@ -2,16 +2,16 @@
 
 **把 Apple iOS 26（Darwin 25.5 / “Sweet” xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+ / Adreno 640）上搬的移植工作仓。**
 
-上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → **NativeMetal A640 实验路线 Stage 17（GMEM LOAD/STORE bin geometry 诊断）**。
+上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → **NativeMetal A640 实验路线 Stage 17（GMEM LOAD/STORE 64×64 resolve 实机 PASS）**。
 
 > ⚠️ 本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件，请自行准备。
 
-## 最新状态（2026-12-30 · NativeMetal A640 Stage 17 出包中）
+## 最新状态（2026-12-30 · NativeMetal A640 Stage 17 实机 PASS）
 
 - **生产主线不变**：GPU/显示继续走 HotMetal2 + metal2vulkan + Turnip；显示固定走借 ABL 面板 + 低 4GB staging 槽。NativeMetal A640 为诊断镜像实验线，仅 boot-arg `a640smoke=1` 门控，不进正式系统、不替换生产主线。
-- **已完成**：Stage 12 A640 GMEM/CCU 参数与 sysmem↔gmem 切换 PASS；Stage 13 GMEM clear→store resolve PASS；Stage 14/15 打通 GMEM LOAD→STORE 诊断矩阵，排除 window_offset / 复用缓存 / `gmem_offset=0x4000`，确认 CLEAR→STORE 正常而 LOAD→STORE 仍有确定性 GMEM 地址别名（cs77–79 FAIL，cs80 PASS）。
-- **Stage 16 定位**：cs81 `base_bin0` FAIL `bad=3840/4096`，64 行 map 显示 `src_y=60+(y&3)`、`(y&0x10)==0` 时 `src_x=x^0x10`（仅 256/4096 唯一值）；cs82–84 sentinel 全失败实为 harness 偏移错配，不能证伪 RC3/full bin。
-- **Stage 17（0406）**：修复偏移并换全新独立池偏移 `0x1D00000..0x1D1C000`，一次测 cs85 `ctrl_bin0` / cs86 `rc3_64` / cs87 `full64_lrz2` / cs88 `full64_lrz0`；补丁 `patches/0406-sweet-gpu-a640-gmem-resolve-bin-stage17-fixoff.patch`，CI/实机结果待回填。
+- **已完成**：Stage 12 A640 GMEM/CCU 参数与 sysmem↔gmem 切换 PASS；Stage 13 GMEM clear→store resolve PASS；Stage 14/15 排除 window_offset / 复用缓存 / `gmem_offset=0x4000`；Stage 17 实机确认 `RB_RESOLVE_CNTL_3` 64×64 bin 几何（raw `0x402`）是 GMEM LOAD→STORE resolve 的必要且充分条件（cs86/87/88 全 PASS，cs85 control FAIL），LOAD→STORE 64×64 RGBA8 往返已打通。
+- **Stage 16 定位**：cs81 `base_bin0` FAIL `bad=3840/4096`，CS82–84 sentinel 全失败实为 harness 偏移错配；Stage 17 用全新独立池偏移修复后 cs85 精确复现 `bad=3840/4096`，cs86（仅 RC3 64×64）即 PASS `bad=0/4096`，cs87/88（full + LRZ2/0）均 PASS，根因闭环。
+- **Stage 17（0406）**：xnu-411 / shim-441 实机 PASS；补丁 `patches/0406-sweet-gpu-a640-gmem-resolve-bin-stage17-fixoff.patch`，日志 `D:\hktmp\log441.txt`，`GPU ready in 316 ms`，无 GPU hang/SMMU fault/reset。下一步进入 GMEM 颜色目标 render pass / render-to-texture 与 ABI v2。
 - **参考路线**：`ye3912/NativeMetal-a650-ios16` 的 A6xx GMEM/CCU/VSC/PM4 可参考，但 A650 的 `num_ccu=3`/192 KiB CCU/TILE6_3/LRZ 参数须按 A640 替换；后续按 `rust/backend-xnu-adreno/src/abi.rs` 给 `sweet_gpu` 补最小 ABI v2（BO map/import、SubmitManifestFlex、fence/queue），再接 ObjC bundle 与 arm64e PAC。详见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)、[`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。
 
 ## NativeMetal A640 实验阶段摘要
@@ -25,12 +25,12 @@
 | Stage 11 | sampler ANISO=4 等收尾 case（cs73） | PASS |
 | Stage 12 | A640 CCU sysmem↔gmem 状态切换（cs74–cs75），Mesa A640 参数 | PASS |
 | Stage 13 | A640 GMEM clear→store resolve 回 sysmem（cs76），64×64 RGBA8 | PASS |
-| Stage 14 | A640 GMEM LOAD→STORE resolve 64×64 RGBA8（cs77），全量 4096 dword 校验 | FAIL（待修） |
+| Stage 14 | A640 GMEM LOAD→STORE resolve 64×64 RGBA8（cs77），全量 4096 dword 校验 | FAIL，根因由 Stage 17 闭环 |
 | Stage 15 | GMEM LOAD/STORE 诊断矩阵 reuse/fresh/gmem_off/clear（cs77–cs80） | 3 FAIL + cs80 PASS，排除 window/cache/gmem_off |
 | Stage 16 | resolve bin geometry：GRAS_SC_BIN_CNTL/RB_CNTL/RB_RESOLVE_CNTL_3（cs81–cs84） | cs81 暴露地址别名；cs82–84 harness 偏移错配 |
-| Stage 17 | 固定偏移重测 ctrl/RC3-only/full lrz2/full lrz0（cs85–cs88） | 出包中 |
+| Stage 17 | 固定偏移重测 ctrl/RC3-only/full lrz2/full lrz0（cs85–cs88） | PASS：RC3 64×64 必需且充分，LOAD→STORE 打通 |
 
-> 阶段细节与逐 case 日志判据见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；A650 参考仓参数与本机差异见 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。A650 PM4 迁移进度：Stage 12 已吸收 CCU 切换，Stage 13 已打通 GMEM clear→store resolve，Stage 14–16 推进 GMEM LOAD→STORE 与 bin geometry 诊断；后续继续取 A6xx render pass/VSC/bindless 同步，并补 `sweet_gpu` ABI v2（BO map/import、SubmitManifestFlex、fence/queue），最后接 ObjC bundle；A740 的 DPU scanout/UBWC 4.0/120 Hz 不适用于本机显示路线。
+> 阶段细节与逐 case 日志判据见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；A650 参考仓参数与本机差异见 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。A650 PM4 迁移进度：Stage 12 已吸收 CCU 切换，Stage 13 已打通 GMEM clear→store resolve，Stage 14–17 完成 GMEM LOAD→STORE 与 bin geometry 闭环（RC3 64×64 PASS）；后续进入 GMEM 颜色目标 render pass/render-to-texture，取 A6xx VSC/bindless 同步，并补 `sweet_gpu` ABI v2（BO map/import、SubmitManifestFlex、fence/queue），最后接 ObjC bundle；A740 的 DPU scanout/UBWC 4.0/120 Hz 不适用于本机显示路线。
 
 ## 主线功能当前状态
 
