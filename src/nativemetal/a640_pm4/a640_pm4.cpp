@@ -59,6 +59,8 @@ static constexpr uint32_t kEvPcCcuInvalidateColor = 0x19;
 static constexpr uint32_t kEvPcCcuFlushDepthTs = 0x1c;
 static constexpr uint32_t kEvPcCcuFlushColorTs = 0x1d;
 static constexpr uint32_t kEvCacheInvalidate = 0x31;
+static constexpr uint32_t kEvPcCcuResolveTs = 0x1a; // PC_CCU_RESOLVE_TS
+static constexpr uint32_t kEvCcuResolve = 0x1e;     // CCU_RESOLVE
 
 static void emit_ev(Ib &ib, uint32_t ev) {
     ib.words.push_back(pkt7_header(CP_EVENT_WRITE, 1));
@@ -160,6 +162,82 @@ std::vector<uint32_t> build_ccu_toggle_ib(uint64_t ts_iova) {
     Ib ib;
     emit_ccu_transition(ib, true, ts_iova);
     emit_ccu_transition(ib, false, ts_iova);
+    return ib.words;
+}
+
+static void emit_resolve_drain(Ib &ib, uint64_t ts_iova) {
+    // PC_CCU_RESOLVE_TS carries a seqno write; CACHE_FLUSH_TS + WMW + WFI make
+    // the CCU->memory stores visible before the next engine/CPU observes them.
+    emit_ev_ts(ib, kEvPcCcuResolveTs, ts_iova);
+    emit_ev_ts(ib, kEvCacheFlushTs, ts_iova);
+    ib.pkt7(CP_WAIT_MEM_WRITES, {});
+    ib.pkt7(CP_WAIT_FOR_IDLE, {});
+}
+
+bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d) {
+    if (!valid_r2d_buffer(d.dst, d.width, d.height)) return false;
+    if (d.width == 0 || d.height == 0 || d.width > 16384 || d.height > 16384) return false;
+    if ((d.width % kA640TileAlignW) != 0 || (d.height % kA640TileAlignH) != 0) return false;
+
+    const uint32_t x1 = 0, y1 = 0, x2 = d.width - 1, y2 = d.height - 1;
+    const uint32_t cntl12[2] = {
+        x1 | (y1 << 16),
+        x2 | (y2 << 16),
+    };
+    // Clear in GMEM at offset 0. RB_RESOLVE_GMEM_BUFFER_BASE takes the GMEM
+    // offset (Mesa A6XX passes tu_attachment_gmem_offset directly, no gmem_base).
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO(
+                .tile_mode = TILE6_LINEAR, .samples = MSAA_ONE, .color_swap = WZYX,
+                .color_format = FMT6_8_8_8_8_UNORM).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
+                .type = BLIT_EVENT_CLEAR, .clear_mask = 0xFu, .buffer_id = 0u).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
+    // FMT6_8_8_8_8_UNORM clear value is packed RGBA8 in DW0; DW1..3 are zero.
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CLEAR_COLOR_DW0,
+                  {d.clear_rgba, 0u, 0u, 0u});
+    emit_ev(ib, kEvCcuResolve);
+    emit_resolve_drain(ib, d.scratch_iova);
+
+    // Store GMEM -> linear RGBA8 sysmem.
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_CNTL_1, {cntl12[0], cntl12[1]});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_INFO,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_GMEM_BUFFER_INFO(.samples = MSAA_ONE).value));
+    ib.pkt4(REG_A6XX_RB_RESOLVE_CNTL_0, 0u);
+    ib.pkt4(REG_A6XX_RB_RESOLVE_OPERATION,
+            static_cast<uint32_t>(A6XX_RB_RESOLVE_OPERATION(
+                .type = BLIT_EVENT_STORE, .sample_0 = false, .depth = false,
+                .clear_mask = 0u, .buffer_id = 0u).value));
+    const uint32_t sys_info =
+        static_cast<uint32_t>(A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO(
+            .tile_mode = TILE6_LINEAR, .flags = false, .samples = MSAA_ONE,
+            .color_swap = WZYX, .color_format = FMT6_8_8_8_8_UNORM).value);
+    const uint32_t pitch = static_cast<uint32_t>(
+        A6XX_RB_RESOLVE_SYSTEM_BUFFER_PITCH(
+            .rb_resolve_system_buffer_pitch = d.dst.pitch).value);
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_BUFFER_INFO,
+                  {sys_info,
+                   static_cast<uint32_t>(d.dst.iova),
+                   static_cast<uint32_t>(d.dst.iova >> 32),
+                   pitch});
+    ib.pkt4_multi(REG_A6XX_RB_RESOLVE_SYSTEM_FLAG_BUFFER_BASE, {0u, 0u, 0u});
+    ib.pkt4(REG_A6XX_RB_RESOLVE_GMEM_BUFFER_BASE, 0u);
+    emit_ev(ib, kEvCcuResolve);
+    emit_resolve_drain(ib, d.scratch_iova);
+    return true;
+}
+
+std::vector<uint32_t> build_gmem_clear_store_ib(const GmemClearStoreDesc &d) {
+    Ib ib;
+    emit_r2d_init(ib, d.scratch_iova);
+    emit_ccu_transition(ib, true, d.scratch_iova);
+    if (!emit_gmem_clear_store(ib, d)) return {};
+    emit_ccu_transition(ib, false, d.scratch_iova);
     return ib.words;
 }
 

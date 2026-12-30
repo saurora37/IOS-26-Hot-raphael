@@ -17,16 +17,16 @@
 | tile 对齐 | W=96（1bpp 为 192）, H=16 | W=32, H=16 | `tile_align_w/h` |
 | gmem tile block | `0x3000`（12,288 B） | `0x1000`（8×32×16 = 4096 B，248 blocks） | `gmem_align` |
 
-Stage 12 已把以上 A640 常量、`a640_rb_ccu_cntl()`、`emit_ccu_transition()` 落入 `src/nativemetal/a640_pm4/`，并由主机构造/验证 38 dword 的 `a640_ccu_toggle_ib`（sysmem → gmem → sysmem）；`xnu-406` / `shim-436` 实机 cs74（toggle 后 clear 1024 像素）与 cs75（toggle 后 3D 三角形 center 绿）均 PASS。
+Stage 12 已把以上 A640 常量、`a640_rb_ccu_cntl()`、`emit_ccu_transition()` 落入 `src/nativemetal/a640_pm4/`，并由主机构造/验证 38 dword 的 `a640_ccu_toggle_ib`（sysmem → gmem → sysmem）；`xnu-406` / `shim-436` 实机 cs74（toggle 后 clear 1024 像素）与 cs75（toggle 后 3D 三角形 center 绿）均 PASS。Stage 13 进一步实现 225-dword GMEM `RB_RESOLVE_OPERATION` CLEAR(`0xf2`)→STORE(`0x0`)：GMEM 相对偏移 0（A640 GMEM base 仍为 `0x100000`），`RB_RESOLVE_SYSTEM_BUFFER_INFO=0x1800`（TILE6_LINEAR/64×64/RGBA8），`PC_CCU_RESOLVE_TS(0x1a)`+`CACHE_FLUSH_TS(0x04)`+WMW+WFI 排空，`xnu-407` / `shim-437` cs76 `bad=0/1024 dw0=dwlast=0x44332211` PASS。
 
 ## 2. A650 参考仓组件与 A640 现状对照
 
 | A650 `cpp/pm4-a650/` 组件 | 作用 | 搬入 A640 的方式 | 当前状态 |
 |---|---|---|---|
 | `gmem_a650.cpp` 的 CCU 切换/clean-before-invalidate | 模式切换、RB_CCU_CNTL、WFI | 已按 A640 常量重写为 `emit_ccu_transition()` | **Stage 12 已实现并上机验证** |
-| `gmem_a650.cpp` tile planner / VSC PKT4 / gmem load/store | 离屏 render pass 核心 | 需先实现 A640 `GmemLayout`：单/多附件按 248 blocks、tile_align 32×16、QUARTER CCU；再移植 VSC/load/store | 下一步 Stage 13 候选 |
+| `gmem_a650.cpp` tile planner / VSC PKT4 / gmem load/store | 离屏 render pass 核心 | 需先实现 A640 `GmemLayout`：单/多附件按 248 blocks、tile_align 32×16、QUARTER CCU；再移植 VSC/load/store | Stage 13 已打通 resolve CLEAR/STORE 基础，tile planner/VSC/load-store 为 Stage 14 候选 |
 | `descriptors_a740.cpp` + A650 bindless 修复 | bindless slot 描述符/同步 | A640 现有 `a640_pm4` 只有手写 IB；需对齐标准 slot 映射（0–31 buffers、32–159 textures、160–175 samplers、176–191 constexpr、192–199 FB fetch、256+ arg buffers） | 未开始 |
-| A7xx→A6xx 事件翻译（`*_TS` + seqno dummy BO） | 事件同步 | 已确认 A640 用 `CP_EVENT_WRITE` 4-dword TS（如 `0x1d` + 0x11c20100）；`CP_WAIT_MEM_WRITES=18`、`CP_WAIT_FOR_IDLE=38` | 部分落地（CCU 路径） |
+| A7xx→A6xx 事件翻译（`*_TS` + seqno dummy BO） | 事件同步 | 已确认 A640 用 `CP_EVENT_WRITE` 4-dword TS（如 `0x1d` + 0x11c20100）；`CP_WAIT_MEM_WRITES=18`、`CP_WAIT_FOR_IDLE=38`；Stage 13 resolve 排空用 `PC_CCU_RESOLVE_TS=0x1a` + `CACHE_FLUSH_TS=0x04` + WMW/WFI | 部分落地（CCU + GMEM resolve 路径） |
 | `sysmem_3d.cpp` / `IbWriter` 自动分段 | 3D IB 组织 | A640 已有 Turnip 捕获的三角形 IB，但缺通用 emitter；可后接 | 未开始 |
 | A650 MSAA / render-to-texture 测试 | 验证 render pass | 待 A640 tile planner + load/store on-chip 路径 | 未开始 |
 
@@ -41,4 +41,4 @@ Stage 12 已把以上 A640 常量、`a640_rb_ccu_cntl()`、`emit_ccu_transition(
 
 - ABI 规格：`rust/backend-xnu-adreno/src/abi.rs`（`NATIVE_ADRENO_ABI_VERSION=2`，Method 1–21，`SubmitManifestFlex` Method 21，48 B header）。
 - 当前 `sweet_gpu` 仍是 v1（Method 16 BOImport 已有，缺 ManifestFlex/fence/queue/priority 完整语义）；接入 ObjC bundle 前需补最小 v2。
-- 目标顺序：Stage 13 = A640 tile planner + GMEM render pass（用 MSAA/render-to-texture smoke 验证）；并行准备 ABI v2 补丁，不在正式系统开启 NativeMetal（保持 `a640smoke=1` 诊断门控）。
+- 目标顺序：Stage 13 已打通 GMEM clear→store resolve；Stage 14 = A640 tile planner + VSC PKT4 + GMEM load/store（用 MSAA/render-to-texture smoke 验证），并并行准备最小 ABI v2 补丁；不在正式系统开启 NativeMetal（保持 `a640smoke=1` 诊断门控）。

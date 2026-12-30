@@ -2,18 +2,18 @@
 
 **把 Apple iOS 26（Darwin 25.5 / “Sweet” xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+ / Adreno 640）上搬的移植工作仓。**
 
-上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → **NativeMetal A640 实验路线 Stage 12（GMEM/CCU roundtrip 实机 PASS）**。
+上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → **NativeMetal A640 实验路线 Stage 13（GMEM clear→store resolve 实机 PASS）**。
 
 > ⚠️ 本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件，请自行准备。
 
-## 最新状态（2026-12-30 · NativeMetal A640 Stage 12 实机 PASS）
+## 最新状态（2026-12-30 · NativeMetal A640 Stage 13 实机 PASS）
 
 - **生产主线不变**：GPU/显示继续走 HotMetal2 + metal2vulkan + Turnip（Turnip 0110 BO-finish 锁修复后无 SMMU fault/DeviceLost）；显示固定走借 ABL 面板 + 低 4GB staging 槽。
 - **NativeMetal A640 为诊断镜像实验线**，仅通过 boot-arg `a640smoke=1` 门控启用，不进正式系统，不替换生产主线。
-- **Stage 12（0401 / xnu-406 / shim-436）**：按 Mesa A640 实际参数（GMEM 1 MiB、usable `0xF8000`、`num_ccu=2`、gmem color CCU `0xF8000`、`RB_CCU_CNTL` sysmem `0x10000000` / gmem `0x7c400000`）实现 `emit_ccu_transition()` 与 38-dword toggle IB：`PC_CCU_FLUSH_COLOR_TS(0x1d)` → `PC_CCU_FLUSH_DEPTH_TS(0x1c)` → `PC_CCU_INVALIDATE_COLOR(0x19)` → `PC_CCU_INVALIDATE_DEPTH(0x18)` → `CP_WAIT_MEM_WRITES(18)` → `CP_WAIT_FOR_IDLE(38)` → `RB_CCU_CNTL` → `CP_WAIT_FOR_IDLE`。
-- **实机结果**：`log436.txt` 75 个 smoke case 中 74 PASS（仅 cs48 旧反向 oracle 保留 FAIL，硬件由 cs54 验真）。cs74 先切 gmem 再切回 sysmem 后执行既有 clear IB：`bad=0/1024`，`dw0=0xffff0000`；cs75 再次 roundtrip 后跑 3D 三角形：`center=0xff00ff00`、`green=882/4096`。`GPU ready in 305 ms`，无 hang/SMMU fault/reset；`flamereboot=60` 自动回落 fastboot。
-- **产物**：补丁 [`patches/0401-sweet-gpu-a640-ccu-transition-smoke.patch`](patches/0401-sweet-gpu-a640-ccu-transition-smoke.patch)；源码 [`src/nativemetal/a640_pm4/`](src/nativemetal/a640_pm4/)；详细文档 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)、A650→A640 差异 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。
-- **下一步（Stage 13）**：A640 GMEM clear/store resolve smoke（`RB_RESOLVE_OPERATION` CLEAR/STORE → sysmem RGBA8 校验），为后续 tile planner / VSC / 完整 GMEM render pass 与 `sweet_gpu` ABI v2 铺路；参考 `ye3912/NativeMetal-a650-ios16` 的 A6xx 实现，但参数一律替换为 A640 实测值。
+- **Stage 13（0402 / xnu-407 / shim-437）**：在 Stage 12 CCU 切换基础上新增 GMEM clear→store resolve smoke：先切 gmem，`RB_RESOLVE_OPERATION` CLEAR（`0xf2`，RGBA8 色 `0x44332211`）写 64×64 到 GMEM 偏移 0，`PC_CCU_RESOLVE_TS(0x1a)` + `CACHE_FLUSH_TS(0x04)` + `CP_WAIT_MEM_WRITES` + `WFI` 排空；再 `RB_RESOLVE_OPERATION` STORE（`0x0`）按 linear RGBA8 解析到 sysmem `0x11c10000`（`SYSTEM_BUFFER_INFO=0x1800`、pitch `0x100`），再次排空后切回 sysmem；生成 225-dword `a640_gmem_clear_store_ib`。
+- **实机结果**：`log437.txt` 中 cs76 `rc=0 bad=0/1024 dw0=0x44332211 dwlast=0x44332211 ts=0x00000000,0x00000000 PASS`，cs74/cs75 保持 PASS，仅 cs48 旧反向 oracle 保留 FAIL（硬件由 cs54 验真）；`GPU ready in 306 ms`，无 hang/SMMU fault/reset；`flamereboot=60` 自动回落 fastboot。
+- **产物**：补丁 [`patches/0402-sweet-gpu-a640-gmem-clear-store-smoke.patch`](patches/0402-sweet-gpu-a640-gmem-clear-store-smoke.patch)；源码 [`src/nativemetal/a640_pm4/`](src/nativemetal/a640_pm4/)；详细文档 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)、A650→A640 差异 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。
+- **下一步（Stage 14）**：按 `docs/A650-PM4-DIFF.md` 迁移 A640 tile planner / VSC PKT4 / GMEM load/store（以 MSAA / render-to-texture smoke 验证），并同步为 `sweet_gpu` 补最小 ABI v2（BO map/import、SubmitManifestFlex、fence/queue），再接 ObjC bundle；A650/A740 硬编码参数不直接搬。
 
 ## NativeMetal A640 实验阶段摘要
 
@@ -25,8 +25,9 @@
 | Stage 3–10 | 采样方式/格式/边界/比较/各向异性等扩展覆盖 | PASS |
 | Stage 11 | sampler ANISO=4 等收尾 case（cs73） | PASS |
 | Stage 12 | A640 CCU sysmem↔gmem 状态切换（cs74–cs75），Mesa A640 参数 | PASS |
+| Stage 13 | A640 GMEM clear→store resolve 回 sysmem（cs76），64×64 RGBA8 | PASS |
 
-> 阶段细节与逐 case 日志判据见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；A650 参考仓参数与本机差异见 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。上游 NFRV1/imageblock、A650 PM4 迁移建议：先取 A6xx render pass/CCU/event/bindless 同步，再补 `sweet_gpu` ABI v2（BO map/import、SubmitManifestFlex、fence/queue），最后接 ObjC bundle；A740 的 DPU scanout/UBWC 4.0/120 Hz 不适用于本机显示路线。
+> 阶段细节与逐 case 日志判据见 [`docs/NATIVEMETAL.md`](docs/NATIVEMETAL.md)；A650 参考仓参数与本机差异见 [`docs/A650-PM4-DIFF.md`](docs/A650-PM4-DIFF.md)。A650 PM4 迁移进度：Stage 12 已吸收 CCU 切换，Stage 13 已打通 GMEM clear→store resolve；后续继续取 A6xx render pass/VSC/bindless 同步，并补 `sweet_gpu` ABI v2（BO map/import、SubmitManifestFlex、fence/queue），最后接 ObjC bundle；A740 的 DPU scanout/UBWC 4.0/120 Hz 不适用于本机显示路线。
 
 ## 主线功能当前状态
 
@@ -47,7 +48,7 @@
 | 电池 / 电量计 | ✅ 读数 | PM8150B FG；充电输入只读 |
 | Wi-Fi | 🟡 部分 | WPA2 关联 + DHCP 曾通；长期稳定性待验 |
 | 音频 | ✅ | `shim-264` clean，用户确认正常；`TIMESTAMP_PERIOD=1024` |
-| GPU / 帧合成 | 🟡 生产线可用 | GPU staging 18–52 fps；Turnip 0110 修复后无 SMMU fault/DeviceLost；**NativeMetal A640 实验线 Stage 12 PASS** |
+| GPU / 帧合成 | 🟡 生产线可用 | GPU staging 18–52 fps；Turnip 0110 修复后无 SMMU fault/DeviceLost；**NativeMetal A640 实验线 Stage 13 PASS** |
 | 摄像头 | 🟢 预览 + 拍照 | HAL Phase 1、VCM 对焦/驻停、HEIC 3024×4032 落盘；拍照收尾/画质/FPS 待续 |
 | 蓝牙 | 🟢 链路/地址 | 真实 BD_ADDR、`drop=0` 稳定 2h；设置 UI 开关/搜索待目视验收 |
 | SIM / 基带 | 🟢 读卡 | `sim_present=true/app_state=ready`，LTE UNICOM 已注册；通话/数据/短信待验 |
@@ -60,9 +61,9 @@
 |---|---|
 | `docs/NATIVEMETAL.md` | NativeMetal A640 实验路线全阶段、寄存器/踩坑与日志判据 |
 | `docs/A650-PM4-DIFF.md` | `ye3912/NativeMetal-a650-ios16` → A640 参数差异与组件迁移表 |
-| `src/nativemetal/a640_pm4/` | A640 PM4 emitter：r2d copy/clear、CCU transition、主机测试与 IB 生成 |
-| `src/nativemetal/a640_tri/` | Mesa NIR/IR3 VS/FS + IB 生成器、阶段预检脚本（`make0401.py` 等） |
-| `patches/0363`～`0401` | NativeMetal A640 各阶段 `sweet_gpu.c` 补丁（按阶段顺序） |
+| `src/nativemetal/a640_pm4/` | A640 PM4 emitter：r2d copy/clear、CCU transition、GMEM clear/store resolve、主机测试与 IB 生成 |
+| `src/nativemetal/a640_tri/` | Mesa NIR/IR3 VS/FS + IB 生成器、阶段预检脚本（`make0401.py`、`make0402.py` 等） |
+| `patches/0363`～`0402` | NativeMetal A640 各阶段 `sweet_gpu.c` 补丁（按阶段顺序） |
 | `docs/GPU.md`、`docs/GPU-0361.md` | 生产 GPU 路线：SMMU fault 证据链、Turnip 0110、staging 呈现 |
 | `docs/CAMERA.md`、`docs/CAMERA-HAL.md` | IMX586 常驻会话、iOS 26 CMCapture 适配、相机 HAL Phase 1 |
 | `docs/AUDIO.md` | 音频全链路与 `TIMESTAMP_PERIOD=1024` 破音修复 |
@@ -77,7 +78,7 @@
 
 ## 复现与源码位置
 
-- **NativeMetal**：`src/nativemetal/a640_pm4/` 下 `build_and_test.sh` 生成并自测 IB；内核侧补丁按 `patches/0363`～`0401` 顺序 apply 到上游 `xnu/patches-26/`；诊断镜像需带 `a640smoke=1`。上游 CI 产物见 `saurora37/IOS-26-Hot` 的 `xnu-406` release。
+- **NativeMetal**：`src/nativemetal/a640_pm4/` 下 `build_and_test.sh` 生成并自测 IB；内核侧补丁按 `patches/0363`～`0402` 顺序 apply 到上游 `xnu/patches-26/`；诊断镜像需带 `a640smoke=1`。上游 CI 产物见 `saurora37/IOS-26-Hot` 的 `xnu-407` release。
 - **相机/音频/蓝牙/蜂窝用户态**：均在上游 `saurora37/IOS-26-Hot` 对应分支与 workflow 构建（`camera-userland`、`audio-ci`、`turnip-fix`、`bt-raphael`、`cellular-userland`）；补丁与文档副本在本仓 `patches/`、`docs/`。
 - **Turnip**：固定 UniXNU `cd1b9757` + Mesa `85fda3b3`，apply UniXNU Mesa patch + `0100-sweet-fetch-gmem-min-draws` + `0110-bo-finish-clears-under-lock`，预编译 glslang 16.7.0，strip+codesign。
 - **内核与镜像**：内核补丁在上游 `ci/0342-audio` / `ci/sb16` 的 `xnu/patches-26/`；镜像用 `tools/pack_sweetxnu.py` + `tools/make_shim.py` 打包，raphael 需 `sweetpanelh=2340` boot-arg。

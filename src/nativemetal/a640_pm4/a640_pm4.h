@@ -92,6 +92,29 @@ void emit_ccu_transition(Ib &ib, bool to_gmem, uint64_t ts_iova);
 // Complete host-verifiable IB: sysmem -> gmem -> sysmem transition round trip.
 std::vector<uint32_t> build_ccu_toggle_ib(uint64_t ts_iova);
 
+// ---- Stage 13: A640 GMEM clear + store resolve smoke ----
+// Clears a 32x16-aligned RGBA8 rect into GMEM offset 0 (GMEM window base 0x100000
+// is implicit in RB_RESOLVE_GMEM_BUFFER_BASE, matching Mesa A6XX), stores it back
+// to a linear RGBA8 sysmem buffer via RB_RESOLVE_OPERATION/CCU_RESOLVE, then
+// returns the CCU to sysmem mode. All register layouts/pack values come from the
+// pinned Mesa 85fda3b3 generated headers (same as A650 reference gmem_a650.cpp).
+struct GmemClearStoreDesc {
+    Buffer dst;                 // RGBA8 linear sysmem, pitch multiple of 64
+    uint64_t scratch_iova = 0;  // >= 0x1000 bytes: border@+0x800, event TS@+0x900
+    uint32_t width = 64;        // must be multiple of 32 (gmem_align_w)
+    uint32_t height = 64;       // must be multiple of 16 (gmem_align_h)
+    // Packed RB_RESOLVE_CLEAR_COLOR_DW0 for FMT6_8_8_8_8_UNORM (RGBA8):
+    // R | G<<8 | B<<16 | A<<24. Default 0x44332211 -> memory bytes 11 22 33 44.
+    uint32_t clear_rgba = 0x44332211u;
+};
+
+// Emit clear+store resolve sequence only (assumes CCU already in gmem mode).
+bool emit_gmem_clear_store(Ib &ib, const GmemClearStoreDesc &d);
+
+// Complete IB: r2d/sysmem init -> CCU to gmem -> clear GMEM -> store to sysmem
+// -> CCU back to sysmem.
+std::vector<uint32_t> build_gmem_clear_store_ib(const GmemClearStoreDesc &d);
+
 // Host-side structural validation of an IB stream: walks pkt4/pkt7 packets,
 // checks header parity and bounds, returns false and sets err on corruption.
 bool validate_ib(const std::vector<uint32_t> &words, std::string &err);

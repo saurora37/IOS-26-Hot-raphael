@@ -99,6 +99,96 @@ int main() {
         assert(idx_clean >= 0 && idx_clean < idx_inv && idx_inv < idx_wfi_before_ccu && idx_wfi_before_ccu < idx_ccu);
     }
     write_file("out/a640_ccu_toggle.ib", ccu_ib.data(), ccu_ib.size() * 4);
+
+    // Stage 13: A640 GMEM clear + store resolve smoke.
+    GmemClearStoreDesc gd{};
+    gd.dst = {kDstIova, kPitch * kH, kPitch};
+    gd.scratch_iova = kScratchIova;
+    gd.width = kW; gd.height = kH; gd.clear_rgba = 0x44332211u;
+    const std::vector<uint32_t> gmem_ib = build_gmem_clear_store_ib(gd);
+    if (gmem_ib.empty() || !validate_ib(gmem_ib, err)) {
+        std::fprintf(stderr, "gmem clear/store validate failed: %s\n", err.c_str()); return 1;
+    }
+    {
+        auto ps = walk(gmem_ib);
+        int inv_c = 0, inv_d = 0, ccu_cntl = 0, clear_op = 0, store_op = 0;
+        int ccu_resolve = 0, resolve_ts = 0, sys_info4 = 0, clear_color = 0;
+        int gmem_base = 0, sys_flag = 0, wmw = 0, wfi = 0;
+        uint32_t ccu_vals[3] = {}; int ci = 0;
+        for (const auto &p : ps) {
+            if (p.type == 7 && p.count == 4 && p.op_or_reg == 70) {
+                uint32_t ev = gmem_ib[p.payload_off];
+                if (ev == 0x1d) {
+                    uint32_t lo = gmem_ib[p.payload_off + 1];
+                    assert(lo == uint32_t(kScratchIova) || lo == uint32_t(kScratchIova + 0x900));
+                }
+                if (ev == 0x1a) resolve_ts++;
+            }
+            if (p.type == 7 && p.count == 1 && p.op_or_reg == 70) {
+                uint32_t ev = gmem_ib[p.payload_off];
+                if (ev == 0x19) inv_c++;
+                if (ev == 0x18) inv_d++;
+                if (ev == 0x1e) ccu_resolve++;
+            }
+            if (p.type == 7 && p.count == 0 && p.op_or_reg == 18) wmw++;
+            if (p.type == 7 && p.count == 0 && p.op_or_reg == 38) wfi++;
+            if (p.type == 4 && p.op_or_reg == 0x8e07u) {
+                ccu_cntl++;
+                assert(p.count == 1 && ci < 3);
+                ccu_vals[ci++] = gmem_ib[p.payload_off];
+            }
+            if (p.type == 4 && p.op_or_reg == 0x88e3u) {
+                uint32_t op = gmem_ib[p.payload_off];
+                if (op == 0xF2u) clear_op++; // BLIT_EVENT_CLEAR(2) | clear_mask 0xf<<4
+                if (op == 0u) store_op++;    // BLIT_EVENT_STORE(0)
+            }
+            if (p.type == 4 && p.op_or_reg == 0x88d6u) {
+                gmem_base++;
+                assert(gmem_ib[p.payload_off] == 0u);
+            }
+            if (p.type == 4 && p.op_or_reg == 0x88d7u && p.count == 4) {
+                sys_info4++;
+                assert(gmem_ib[p.payload_off + 0] == 0x1800u); // TILE6_LINEAR|MSAA_ONE|WZYX|FMT6_8_8_8_8_UNORM
+                assert(gmem_ib[p.payload_off + 1] == uint32_t(kDstIova));
+                assert(gmem_ib[p.payload_off + 2] == uint32_t(kDstIova >> 32));
+                assert(gmem_ib[p.payload_off + 3] == (kPitch >> 6));
+            }
+            if (p.type == 4 && p.op_or_reg == 0x88dcu) {
+                sys_flag++;
+                assert(p.count == 3);
+                assert(gmem_ib[p.payload_off] == 0 && gmem_ib[p.payload_off + 1] == 0 &&
+                       gmem_ib[p.payload_off + 2] == 0);
+            }
+            if (p.type == 4 && p.op_or_reg == 0x88dfu) {
+                clear_color++;
+                assert(p.count == 4);
+                assert(gmem_ib[p.payload_off + 0] == 0x44332211u);
+                assert(gmem_ib[p.payload_off + 1] == 0 && gmem_ib[p.payload_off + 2] == 0 &&
+                       gmem_ib[p.payload_off + 3] == 0);
+            }
+        }
+        assert(ccu_cntl == 3);
+        assert(ccu_vals[0] == 0x10000000u && ccu_vals[1] == 0x7c400000u && ccu_vals[2] == 0x10000000u);
+        assert(inv_c == 3 && inv_d == 2);
+        assert(clear_op == 1 && store_op == 1);
+        assert(ccu_resolve == 2 && resolve_ts == 2);
+        assert(sys_info4 == 1 && clear_color == 1);
+        assert(gmem_base == 2 && sys_flag == 1);
+        assert(wmw >= 2 && wfi >= 2);
+    }
+    write_file("out/a640_gmem_clear_store.ib", gmem_ib.data(), gmem_ib.size() * 4);
+    {
+        std::ofstream ofs("out/a640_gmem_clear_store.c");
+        ofs << "/* generated from a640_pm4 Stage13 build_gmem_clear_store_ib(dst=" << std::hex << kDstIova
+            << "ull, scratch=" << kScratchIova << "ull, 64x64 RGBA8 clear=0x44332211) */\n";
+        ofs << "static const uint32_t a640_gmem_clear_store_ib[] = {\n";
+        for (size_t i = 0; i < gmem_ib.size(); ++i) {
+            if ((i % 8) == 0) ofs << "    ";
+            char b[32]; std::snprintf(b, sizeof(b), "0x%08xu,", gmem_ib[i]); ofs << b;
+            if ((i % 8) == 7 || i + 1 == gmem_ib.size()) ofs << "\n"; else ofs << " ";
+        }
+        ofs << "};\n";
+    }
     {
         std::ofstream ofs("out/a640_ccu_toggle.c");
         ofs << "/* generated from a640_pm4 Stage12 build_ccu_toggle_ib(" << std::hex << (kScratchIova + 0x100) << "ull) */\n";
@@ -181,8 +271,8 @@ int main() {
             << "clear: out/a640_clear_64x64.ib dwords=" << clear_ib.size() << " rgba=0xFF0000FF (DW0..3=255,0,0,255)\n";
     }
 
-    std::printf("PASS: a640 copy IB %zu dwords (%zu bytes), clear IB %zu dwords (%zu bytes), ccu toggle IB %zu dwords\n",
-                copy_ib.size(), copy_ib.size() * 4, clear_ib.size(), clear_ib.size() * 4, ccu_ib.size());
+    std::printf("PASS: a640 copy IB %zu dwords (%zu bytes), clear IB %zu dwords (%zu bytes), ccu toggle IB %zu dwords, gmem clear/store IB %zu dwords\n",
+                copy_ib.size(), copy_ib.size() * 4, clear_ib.size(), clear_ib.size() * 4, ccu_ib.size(), gmem_ib.size());
     std::printf("  header/parity validation OK; CP_BLIT copy op=3, clear op=0 SOLID_COLOR; clear color DW0..3=255,0,0,255\n");
     std::printf("  wrote out/a640_copy_64x64.ib out/a640_clear_64x64.ib src_64x64_rgba8.bin dst_zero_64x64_rgba8.bin a640_layout.txt\n");
     return 0;
