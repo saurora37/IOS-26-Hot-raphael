@@ -1,0 +1,56 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e7c
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x21
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    div 32     %1 = u2f32 %0.x // no-reassoc
+    div 32     %2 = u2f32 %0.y // no-reassoc
+    con 32     %3 = load_const (0x3f000000 = 0.500000)
+    div 32     %4 = fadd %1, %3 (0.500000) // no-reassoc
+    div 32     %5 = fadd %2, %3 (0.500000) // no-reassoc
+    con 32     %6 = load_const (0x3d800000 = 0.062500)
+    div 32     %7 = fmul %4, %6 (0.062500) // no-reassoc
+    div 32     %8 = fmul %5, %6 (0.062500) // no-reassoc
+    div 32x2   %9 = vec2 %7, %8
+    con 32    %10 = load_const (0x00000008)
+    div 1     %11 = ult %0.x, %10 (0x8)
+                    // succs: b1 b2
+    if %11 {
+        div block b1:       // preds: b0
+        con 32    %12 = load_const (0x3f800000 = 1.000000)
+        con 32    %13 = load_const (0x00000001 = 0.000000)
+        con 32    %14 = @bindless_resource_ir3 (%13 (0x1)) (desc_set=0)
+        con 32    %15 = load_const (0x00000000 = 0.000000)
+        con 32    %16 = @bindless_resource_ir3 (%15 (0x0)) (desc_set=0)
+        div 32x4  %17 = (float32)txl %14 (texture_handle), %16 (sampler_handle), %9 (coord), %12 (1.000000) (lod), 0 (texture), 0 (sampler), 2D
+                        // succs: b3
+    } else {
+        div block b2:       // preds: b0
+        con 32    %18 = load_const (0x00000000 = 0.000000)
+        con 32    %19 = load_const (0x00000001 = 0.000000)
+        con 32    %20 = @bindless_resource_ir3 (%19 (0x1)) (desc_set=0)
+        con 32    %21 = @bindless_resource_ir3 (%18 (0.000000)) (desc_set=0)
+        div 32x4  %22 = (float32)txl %20 (texture_handle), %21 (sampler_handle), %9 (coord), %18 (0.000000) (lod), 0 (texture), 0 (sampler), 2D
+                        // succs: b3
+    }
+    con block b3:       // preds: b1 b2
+    div 32x4  %23 = phi b1: %17, b2: %22
+    con 32    %24 = load_const (0x00000000)
+    div 32x4  %25 = vec4 %0.x, %0.y, %24 (0x0), %24 (0x0)
+    con 32    %26 = load_const (0x00000002 = 0.000000)
+    con 32    %27 = @bindless_resource_ir3 (%26 (0x2)) (desc_set=0)
+                    @bindless_image_store (%27, %25, %24 (0x0), %23, %24 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b4
+    block b4:
+}
+

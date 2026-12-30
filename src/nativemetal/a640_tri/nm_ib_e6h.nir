@@ -1,0 +1,46 @@
+shader: MESA_SHADER_COMPUTE
+name: nm_ib_e6h
+workgroup_size: 0, 0, 0 (variable)
+system_values_read: 0x00000000'00000000'00000400'00000000
+max_subgroup_size: 128
+min_subgroup_size: 1
+bit_sizes_float: 0x20
+bit_sizes_int: 0x20
+flrp_lowered: true
+writes_memory: true
+decl_function main () (entrypoint)
+
+impl main {
+    con block b0:       // preds:
+    div 32x3   %0 = @load_local_invocation_id
+    con 32     %1 = load_const (0x00000004)
+    div 32     %2 = ishl %0.y, %1 (0x4)
+    div 32     %3 = iadd %2, %0.x
+    div 32     %4 = ishl %3, %1 (0x4)
+    con 32     %5 = load_const (0x00000000)
+    con 32     %6 = @bindless_resource_ir3 (%5 (0x0)) (desc_set=0)
+    div 32x4   %7 = @load_ssbo (%6, %4) (access=none, align_mul=64, align_offset=0, offset_shift=2)
+    con 32     %8 = load_const (0x00000008)
+    div 32     %9 = iadd %4, %8 (0x8)
+    div 32x4  %10 = @load_ssbo (%6, %9) (access=none, align_mul=64, align_offset=32, offset_shift=2)
+    con 32    %11 = load_const (0x0000000c = 12)
+    div 32    %12 = iadd %4, %11 (0xc)
+    div 32x4  %13 = @load_ssbo (%6, %12) (access=none, align_mul=64, align_offset=48, offset_shift=2)
+    div 32    %14 = fadd %7.x, %10.x // no-reassoc
+    div 32    %15 = fadd %7.y, %10.y // no-reassoc
+    div 32    %16 = fadd %7.z, %10.z // no-reassoc
+    div 32    %17 = fadd %7.w, %10.w // no-reassoc
+    div 32    %18 = fadd %14, %13.x // no-reassoc
+    div 32    %19 = fadd %15, %13.y // no-reassoc
+    div 32    %20 = fadd %16, %13.z // no-reassoc
+    div 32    %21 = fadd %17, %13.w // no-reassoc
+    div 32x4  %22 = vec4 %18, %19, %20, %21
+                    @store_ssbo (%22, %6, %12) (wrmask=xyzw, access=none, align_mul=64, align_offset=48, offset_shift=2)
+    div 32x4  %23 = vec4 %0.x, %0.y, %5 (0x0), %5 (0x0)
+    con 32    %24 = load_const (0x00000001 = 0.000000)
+    con 32    %25 = @bindless_resource_ir3 (%24 (0x1)) (desc_set=0)
+                    @bindless_image_store (%25, %23, %5 (0x0), %22, %5 (0x0)) (image_dim=2D, image_array=false, format=none, access=none, src_type=float32)
+                    // succs: b1
+    block b1:
+}
+
