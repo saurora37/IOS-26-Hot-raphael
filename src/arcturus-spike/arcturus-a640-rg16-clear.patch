@@ -1,5 +1,5 @@
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..c3b7e73 100644
+index b8abeaf..6e90fbd 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -17,7 +17,37 @@ index b8abeaf..c3b7e73 100644
  - (void)hakiosShadow:(IOSurfaceRef)surface;
  - (BOOL)hakiosIsShadow;
  - (BOOL)hakiosIsTurned;
-@@ -5844,6 +5847,8 @@ HM_REFUSES_OUT_LOUD
+@@ -3881,11 +3884,18 @@ hm_print_callers(const char *what)
+ 	if (arcturus_engine_format_block((unsigned)[descriptor pixelFormat], &bw, &bh, &bytesPer) && (bw > 1 || bh > 1 || [descriptor mipmapLevelCount] > 1)) {
+ 		const NSUInteger levels = MAX([descriptor mipmapLevelCount], (NSUInteger)1);
+ 		NSUInteger offset, row, rows;
++		const NSUInteger given = length;
+ 
+ 		hm_tight_level(width, height, levels, bw, bh, bytesPer, levels, &offset, &row, &rows);
++		/* ImageIO's ASTC staging hands SpringBoard's compressed icon textures over with length 0 while the
++		 * bytes pointer holds the tight layout's whole image: the layout is the length there. */
++		if (length == 0 && bytes != NULL) {
++			HM_ONCE("a no-copy compressed texture over 0 bytes is read as its layout's %lu bytes\n", (unsigned long)offset);
++			length = offset;
++		}
+ 		if (bytes == NULL || length < offset) {
+-			hm_print("refused: a no-copy %s texture of %lux%lu, %lu levels over %lu bytes: its layout takes %lu\n", bw > 1 ? "compressed" : "mipmapped",
+-				 (unsigned long)width, (unsigned long)height, (unsigned long)levels, (unsigned long)length, (unsigned long)offset);
++			hm_print("refused: a no-copy %s texture of %lux%lu, %lu levels over %lu bytes (pointer %p): its layout takes %lu\n", bw > 1 ? "compressed" : "mipmapped",
++				 (unsigned long)width, (unsigned long)height, (unsigned long)levels, (unsigned long)given, bytes, (unsigned long)offset);
+ 			[texture release];
+ 			return nil;
+ 		}
+@@ -3895,7 +3905,7 @@ hm_print_callers(const char *what)
+ 						   mipmapLevel:l withBytes:(const uint8_t *)bytes + offset bytesPerRow:row];
+ 		}
+ 		if (deallocator != nil) {
+-			[texture hakiosSetDeallocator:deallocator bytes:bytes length:length];
++			[texture hakiosSetDeallocator:deallocator bytes:bytes length:given];
+ 		}
+ 		return texture;
+ 	}
+@@ -5844,6 +5854,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -26,7 +56,7 @@ index b8abeaf..c3b7e73 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +5861,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +5868,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -34,7 +64,7 @@ index b8abeaf..c3b7e73 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +5883,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +5890,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -52,7 +82,7 @@ index b8abeaf..c3b7e73 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +5974,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +5981,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -60,7 +90,7 @@ index b8abeaf..c3b7e73 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6069,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6076,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -71,7 +101,7 @@ index b8abeaf..c3b7e73 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6257,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +6264,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
