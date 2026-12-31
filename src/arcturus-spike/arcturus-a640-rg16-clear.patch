@@ -78,3 +78,16 @@ index 8e80c3f..7f82a08 100644
      };
      for (const Case& c : cases) {
          Rig r;
+diff --git a/graphics/arcturus/src/texture.cpp b/graphics/arcturus/src/texture.cpp
+index 96bbffe..7842005 100644
+--- a/graphics/arcturus/src/texture.cpp
++++ b/graphics/arcturus/src/texture.cpp
+@@ -1097,6 +1097,8 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
+         {0x41303038u, 1},   // 'A008': alpha alone, a byte (a CAMetalLayer's mask: the Astronomy wallpaper's R8Unorm over it)
+         {0x77343061u, 8},   // 'w40a': the 64-bit XR colour, read as the half floats it holds here (texture.hpp, BGRA10_XR)
+         {0x26773372u, 4},   // '&w3r': the 32-bit XR colour (compressed on Apple's GPUs), as BGRA8 here (the kernel says 'BGRA')
++        {0x77333072u, 4},   // 'w30r': the 32-bit XR colour CoreAnimation keeps for wide-gamut backdrops, as BGRA8 here: HakiOS'
++                            // MiniIOSurface.cpp rewrites it to 'BGRA', our SweetIOSurface hands it through by name
+         {0x4c303068u, 2},   // 'L00h': one half
+         {0x4c303066u, 4},   // 'L00f': one float
+         {0x32433068u, 4},   // '2C0h': two halves
