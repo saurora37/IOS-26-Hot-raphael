@@ -285,3 +285,30 @@
 
 - S7 修复 buffer-backed texture 的 `-buffer` / `-bufferOffset` 后，`iconservicesagent` SIGTRAP 归零，SpringBoard/backboardd/iconservicesagent 均无 GPU refused。Arcturus 诊断镜像已知 GPU 侧阻塞项（RG16Uint、w30r、iconservicesagent weak `_buffer`）均已清除。
 - 下一步：1) 诊断镜像上机亮屏交互验证图标、桌面、液态玻璃/模糊与帧率；2) 确认非 64 对齐 copy fallback 路径是否仍有 `buffer == nil` 风险（S7 实机日志未出现 copy fallback 提示）；3) 通过后评估 Arcturus 替换生产 HotMetal2 + metal2vulkan + Turnip 的正式镜像切换与全硬件回归。生产默认与正式镜像目前仍未改动，设备处于 TWRP，boot 分区为 S7 auto300 镜像。
+
+
+## 12. S7b 亮屏交互验证与 S8 zero-length compressed texture 修复（2027-01-01）
+
+### 12.1 S7b 第二轮亮屏交互（S7 auto300）
+
+- **日志**：`logs7b.txt`（12,871 行 / 982,994 字符）、`rings7b.bin`、`fetched\s7b_private_var_local_arcturus-{bb,sb}.err.log`（`bb.out/sb.out/mtl2.log` 空）、`watch_arcturus_s7b.log`、`wrightpull_s7b.txt`。
+- **活跃度与性能**：19.267s `SWEET MTL: IOAcceleratorES published (MetalPluginName ArcturusEngine)`；26.877s `display on`；`SWEET GPU: present` 18 次快照累计 **5400 帧**（43.694s 300 帧 → 148.222s 5400 帧）；`SWEET FB: 5s` 24 条，39.519s 30.0fps，活跃窗口最高 **60.0 fps**（144.974s），最后 154.095s 42.8fps；`SWEET GPU: 5s` 24 条，最后 146.440s `807 submits (0 missed), GPU busy 3031 ms (60%)`；149.296s `display off`（亮屏交互约 122s）；`RAPHAEL TOUCH: hb` 到 357.132s events 11294 errors 1。
+- **稳定性**：`iconservicesagent` 无 SIGTRAP（`SWEET MTL: v2 iconservicesagent peak 64 MB` 38.616s、`peak 128 MB` 41.757s），ring `CRASH iconservicesagen` = 0；`CRASH` 36 行全部是既有 `MessagesBlastDoorService` SIGTRAP；`SMMU fault` = 0、`trigger reset` = 0、`panic` = 0；`FLAME WDT flamereboot=300` 于 319.264s 正常回落。
+- **新暴露问题（桌面图标纹理）**：`sb.err` 本次启动段（行 288–411，124 行）**`refused=82`**，全部同一句 `refused: a no-copy compressed texture of WxH, 1 levels over 0 bytes: its layout takes N`；涉及 102x102（layout 10816）、154x154（24336）、47x47（2304）、71x71（5184）、65x54（3808）、156x156、72x73 等尺寸。`bb.err` 本次末段（行 996–1013，18 行）`refused=0`。锁定屏空闲（S7 第一轮 41.575s display off）未触发，进入桌面加载图标纹理才触发，直接解释“桌面图标图案缺失”。
+
+### 12.2 根因与 S8 修复
+
+- `runtime/ArcturusEngineCA.m` 的 `-newTextureWithBytesNoCopy:length:descriptor:deallocator:` 对 compressed/mipmapped 纹理先以 `hm_tight_level` 计算 tight layout 总大小 `offset`，随后判断 `if (bytes == NULL || length < offset)` 拒绝并返回 nil；S7b 日志显示 SpringBoard/ImageIO ASTC staging 传入 `length=0`（`over 0 bytes`）、`bytes` 指针存在。
+- 检查 Apple MTLDebugDevice 字符串只校验 pointer 非空/对齐，未见 length 非零校验；上游拆分仓库 `oosexgang/hxnu-metal-engine` commit `0781ac663a2fa6d7e955ced1c78a17da7304c817` 中也仍是原逻辑未修。
+- **S8 补丁**（commit `1a428284c45c08f4255904f3c8e8c405d19bb43a`，`src/arcturus-spike/arcturus-a640-rg16-clear.patch` 12,503 B，5 文件 74 insertions/8 deletions）：
+  - 保留 `const NSUInteger given = length;`；若 `length == 0 && bytes != NULL`，用布局 `offset` 作为有效长度，并 `HM_ONCE("a no-copy compressed texture over 0 bytes is read as its layout's %lu bytes\n", ...)`。
+  - 拒绝日志增加 `(pointer %p)` 打印 `given` 与 `bytes`；`hakiosSetDeallocator:` 仍传原始 `given`。
+- **CI**：run `53015472357` SUCCESS；artifact `arcturus-engine-bundle` ID `18351580589`（4,733,404 B zip，sha256 `28d1116f5b80cf43ee8a314f1f17e4a05aba37f538d98ba9672131c24f0c8ecd`）；`ArcturusEngine` 9,267,328 B，md5 `0f63b1f0f22d39c0f2825ff446b6c39f`，sha256 `29325322c0d604856e7427be9b6c098723a032159d856284b9be3446f4fe7110`；二进制含上述新提示串。
+- **S8 镜像（已生成，尚未跑机）**：`shim-445-arcturus-s8-auto300.img` 85,282,816 B，md5 `b2c16752eca039deaebeca9472cfda36`，sha256 `e263edbce8d337bfabed8b42b61294107a0aab6b32f7ef93b76b8e28011e357c`；由 S7 auto300 仅替换 overlay 内 `ArcturusEngine.bundle` 3 个成员，cmdline `arcturus=1 flamereboot=300 hotmtl=2`/launchd 重定向/kernel 不变，脚本回读校验一致。`flash_arcturus_s8.py`/`pull_arcturus_s8.py`/`watch_arcturus_s8_return.py` 已准备，按用户“先出镜像晚点跑机”尚未刷入。
+
+### 12.3 后续参考方向（Seia 2027-01-01 汇总）
+
+- 同 SoC A640 的 nabu（小米平板 5，iPadOS 27.2）已跑通原生 HakiosMetal + HakiosGPU（不经过 Vulkan/Turnip，Mesa 只做 AIR→NIR→ir3），支持 UBWC、shader cache、compute/render/blit、GMEM/sysmem、CoreAnimation，1600×2560@120Hz 正常；DPU 支持 direct scanout，`fb_flip=1` 时整屏 BGRA 直接上屏。其 21 步 GPU bring-up 参数与我们已验证的“无 LPAC/cubic、64 预取、8192 fibers、2 CCU/SP、32 KiB shared、1 MiB GMEM”一致，可用于交叉核对。
+- hotdogb（一加 7T，同 SM8150-AC）：Arcturus 原生 Metal 使用 GMEM，90Hz 实测 79–86 fps；已移植 `adreno_dcvs=1`；仍在修 shader specialization/function constants、Airc 去重、图标发淡、display low-memory scanout、1080 宽 DSC 双 pipe、display vsync，剩约 11ms CPU 合成拷贝。
+- 可借鉴项：HakiosGPU ABI 兼容 shim（`GEM_NEW/INFO`→BoAlloc/BoMap、`CPU_PREP/FINI`→BoCpuMap/Unmap、`GEM_SUBMIT`→Submit、`WAIT_FENCE`→WaitFence、`HAKIOS_SURFACE`→IOSurface import）；低 4GB 整屏 BGRA 缓冲池 + `SSPP_SRC0_ADDR`/`CTL_FLUSH` + apps-SMMU CB2 identity map 直出（EA8076 是 ABL 遗留 cmd mode + autorefresh，寄存器路径需适配）；`metal_a640_retile=1`、`metal_gmem_draws=20` 等 A640 参数。
+- **下一步**：晚点跑 S8 时刷入 `shim-445-arcturus-s8-auto300.img` 并挂只读 watcher；手动重启进 iOS 后亮屏交互，核对 S8 `sb.err` 是否出现 `a no-copy compressed texture over 0 bytes is read as its layout's ...`、82 次 refused 是否归零、桌面图标图案是否恢复，以及帧率/液态玻璃视觉；通过后再向 nabu/hotdogb 的 HakiosGPU ABI 与低 4GB 直出方向推进。正式镜像与生产 HotMetal2+metal2vulkan+Turnip 路线未改动。
