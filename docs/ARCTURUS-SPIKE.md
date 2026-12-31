@@ -250,3 +250,38 @@
 
 - Arcturus Engine 在 raphael 上已完成：SweetAccelerator v2 transport（probe 226/230）→ SpringBoard/backboardd 实际出图与触控 → RGB16/RG16Uint blur/backdrop 与 `w30r` 广色域 IOSurface 修复；GPU 侧当前无 refused、无 GPU hang/fault/reset。诊断镜像仍是独立 `arcturus=1` 门控，正式镜像与生产 HotMetal2 + metal2vulkan + Turnip 路线未改动。
 - 下一步：符号化 `iconservicesagent` 的 `0x1b322b1c0` 崩溃栈（确认是否与 Arcturus 纹理/格式能力或既有图标缓存有关）；随后做正式切换评估与回归（不直接改正式默认）。
+
+
+## 11. S7 实机结果：iconservicesagent SIGTRAP 归零，buffer-backed texture 修复生效（2027-01-01）
+
+### 11.1 根因定位（S6 后符号化）
+
+- S6 的 `iconservicesagent` SIGTRAP 固定落在 `pc - slide = 0x1b321b1c0`，位于 IconRendering `__TEXT` 函数内；指令为 `brk #1`，前一条 `0x1b321b138: cbz x0, #0x1b321b1c0`。
+- 该函数从 `x22+0x58` / `x22+0x50` 取源并读取 `bufferBytesPerRow` / `height`，然后对 `x22+0x60` 的 weak 引用执行 Swift weak load/CAS（stub `0x1b8cac3d0` → `libswiftCore 0x18027a974`），成功才调用 `objc_msgSend$setBuffer:`；返回 NULL 触发 `cbz` → `brk`。
+- 解析 `__swift5_types` / `__swift5_fieldmd` 确认对象是 IconRendering `HardwareTexture`（descriptor `0x1b3228524`，field descriptor `0x1b322bc48`），字段偏移：`+0x50`=`mtlTexture`、`+0x58`=`sourceTexture`、`+0x60`=weak `_buffer`、`+0x68`=`tracker`。
+- Arcturus 原实现 `runtime/ArcturusEngineCA.m` 中 `ArcturusTexture -buffer` 恒返回 `nil`、`-bufferOffset` 恒返回 0；`ArcturusBuffer -newTextureWithDescriptor:offset:bytesPerRow:` 虽然通过 `arcturus_engine_texture_new_buffer` 创建了 buffer-backed texture，但返回的 `ArcturusTexture` 没有保存源 buffer/offset，也没有覆盖 `-buffer`。因此 `HardwareTexture._buffer` weak 引用恒空并强制解包 trap，同时存在生命周期风险。
+
+### 11.2 S7 修复与构建
+
+- **代码修复**（`src/arcturus-spike/arcturus-a640-rg16-clear.patch`，commit `abc18aee70fb1d824fc44fe5f1a83a3bb746a6d0`）：
+  - `ArcturusTexture` 增加 `ArcturusBuffer *_backingBuffer`、`NSUInteger _backingBufferOffset` 与 `- (void)hakiosSetBuffer:(ArcturusBuffer *)buffer offset:(NSUInteger)offset`。
+  - `newTextureWithDescriptor:offset:bytesPerRow:` 增加 `BOOL overBuffer = YES`；只有走非 64 对齐 copy fallback 时置 `NO`；成功创建 `made` 后 `if (overBuffer) [made hakiosSetBuffer:self offset:offset];`。
+  - `-buffer` 返回 `_backingBuffer`，`-bufferOffset` 返回 `_backingBufferOffset`；`dealloc` 释放 `_backingBuffer`；setter 做 retain/release（同指针仅更新 offset）。copy fallback 路径仍保持 buffer-less。
+- **CI**：run `52945882374` SUCCESS，artifact `18321917414`（`arcturus-engine-bundle`）。bundle 内 `ArcturusEngine` 9,267,232 B，md5 `2cd66c427400478f864512185c0b09c3`，sha256 `e0d7fe1c32b837815a955c9cb0bdcb32af8644d19eeeda167a82a96c2e10bc44`。
+- **S7 镜像**：`shim-445-arcturus-s7-auto300.img` 85,282,816 B，md5 `41d7a0be04b25b8d619aa7a8dd61727e`，sha256 `924ae5370ba9e1f7b714d08c4b1301cde62ac5078b54b99a54585e3d80b4cf0a`；cmdline 保持 `arcturus=1 flamereboot=300 hotmtl=2 sweetfb_native=0 ...`；TWRP dd 刷入 `/dev/block/sde49` 并回读 85,282,917 B 前缀 md5 一致。
+
+### 11.3 S7 实机验证
+
+- **拉取日志**：kernel ring `D:\hktmp\logs7.txt`（3,792 行）、`D:\hktmp\rings7.bin`，HFS `s7_private_var_local_arcturus-{bb,sb}.{err,out}.log`、`...mtl2.log`。
+- **本次启动段 GPU refused = 0**：
+  - `s7_private_var_local_arcturus-bb.err.log` 973 行，按 `arcturus-sweet: opened IOAcceleratorES v2` 标记分为多段；本次启动段为行 958–973（16 行），`refused` = 0。
+  - `s7_private_var_local_arcturus-sb.err.log` 243 行，本次启动段为行 209–243（35 行），`refused` = 0。
+  - 文件前部 39–95 行等的 `Clear of RG16Uint ... refused` 属于旧 boot 段历史（S5/S6 前），不是 S7 回归；本次启动段无 RG16Uint、w30r 或其他 `refused`。
+- **iconservicesagent SIGTRAP 归零**：ring 中 `CRASH iconservicesagen` = 0（S6 为 14 次 / 56 行），仅保留既有 `MessagesBlastDoorService` 8 次 SIGTRAP（与 S6 相同，非 GPU 引入）。`ArcturusEngine[iconservicesagent 198]` 于 34.091s 正常加载 device（Adreno 640, Arcturus Engine 2.0, chip 0x6040001），38.415s 输出 `SWEET MTL: v2 iconservicesagent peak 64 MB of GPU pool`，此后无 `closed` / 崩溃；94.276s GPU 5s 统计仍包含 `iconservicesagen 143/353ms`，说明进程继续存活。
+- **GPU 与稳定性**：ring 中 `SMMU fault` = 0、`trigger reset` = 0、`panic` = 0；`FLAME WDT: flamereboot=300 reached` 于 318.312s 正常触发回落。ring 可见 `SWEET MTL: IOAcceleratorES published (MetalPluginName ArcturusEngine)`、GPU bring-up 284ms、`93 submits (0 missed)`（37.592s）与 `192 submits (0 missed)`（94.276s）。
+- **屏幕/活跃度**：27.627s `display on`，36.522s 起 GPU present surface slot 0/1，37.592s 的 GPU 5s 统计显示 SpringBoard/iconservicesagent/backboardd/present 均有提交；41.575s `display off` 后本轮未再亮屏，后续只有触摸轮询和看门狗到 318s，无 SpringBoard/backboardd 崩溃，判断为未交互下正常息屏/空闲（S6 期间因 iconservicesagent 反复重启及/或用户交互保持活跃）。本轮日志因此不能用于评估亮屏长期帧率/液态玻璃视觉，需下一次亮屏交互验收。
+
+### 11.4 当前结论与下一步
+
+- S7 修复 buffer-backed texture 的 `-buffer` / `-bufferOffset` 后，`iconservicesagent` SIGTRAP 归零，SpringBoard/backboardd/iconservicesagent 均无 GPU refused。Arcturus 诊断镜像已知 GPU 侧阻塞项（RG16Uint、w30r、iconservicesagent weak `_buffer`）均已清除。
+- 下一步：1) 诊断镜像上机亮屏交互验证图标、桌面、液态玻璃/模糊与帧率；2) 确认非 64 对齐 copy fallback 路径是否仍有 `buffer == nil` 风险（S7 实机日志未出现 copy fallback 提示）；3) 通过后评估 Arcturus 替换生产 HotMetal2 + metal2vulkan + Turnip 的正式镜像切换与全硬件回归。生产默认与正式镜像目前仍未改动，设备处于 TWRP，boot 分区为 S7 auto300 镜像。
