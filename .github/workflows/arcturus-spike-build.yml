@@ -67,21 +67,38 @@ jobs:
           ln -s "$RUNNER_TEMP/theos-sdks/iPhoneOS16.5.sdk" "$RUNNER_TEMP/theosroot/sdks/iPhoneOS16.5.sdk"
           ls -d "$RUNNER_TEMP/theos-sdks/iPhoneOS16.5.sdk"
 
-      - name: Install host build tools
+      - name: Install host build tools (bottle-free)
         run: |
           set -euo pipefail
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-          brew install meson bison flex ldid
-          mkdir -p "$RUNNER_TEMP/bin"
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/usr" "$RUNNER_TEMP/src"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
           chmod +x "$RUNNER_TEMP/bin/nproc"
+          # Homebrew 在 macos-15-intel 上会回退源码编译超时；改用系统 Python + 预装 ninja/llvm@18，仅源码编译 bison/flex。
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q meson
+          cd "$RUNNER_TEMP/src"
+          curl -fsSL -o bison.tar.xz https://ftpmirror.gnu.org/bison/bison-3.8.2.tar.xz
+          curl -fsSL -o flex.tar.gz https://ftpmirror.gnu.org/flex/flex-2.6.4.tar.gz
+          tar xf bison.tar.xz &
+          tar xf flex.tar.gz &
+          wait
+          (cd bison-3.8.2 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/bison-build.log" 2>&1 &
+          BISON_PID=$!
+          (cd flex-2.6.4 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/flex-build.log" 2>&1 &
+          FLEX_PID=$!
+          if ! wait $BISON_PID; then tail -50 "$RUNNER_TEMP/bison-build.log"; exit 1; fi
+          if ! wait $FLEX_PID; then tail -50 "$RUNNER_TEMP/flex-build.log"; exit 1; fi
+          "$RUNNER_TEMP/usr/bin/bison" --version | head -1
+          "$RUNNER_TEMP/usr/bin/flex" --version | head -1
+          "$RUNNER_TEMP/py/bin/meson" --version
 
       - name: Prepare xnu-deps shim and build Mesa compiler + Arcturus library/probe
         env:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$(brew --prefix llvm@18 2>/dev/null || brew --prefix llvm 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
+          export PATH="$RUNNER_TEMP/bin:$RUNNER_TEMP/py/bin:$RUNNER_TEMP/usr/bin:$(brew --prefix llvm@18 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
           export THEOS="$RUNNER_TEMP/theosroot"
           export DARWIN_SDK="$SDK"
           export XNUDEPS="$RUNNER_TEMP/xnudeps"
@@ -117,7 +134,7 @@ jobs:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$(brew --prefix llvm@18 2>/dev/null || brew --prefix llvm 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
+          export PATH="$RUNNER_TEMP/bin:$RUNNER_TEMP/py/bin:$RUNNER_TEMP/usr/bin:$(brew --prefix llvm@18 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
           export THEOS="$RUNNER_TEMP/theosroot"
           export DARWIN_SDK="$SDK"
           export XNUDEPS="$RUNNER_TEMP/xnudeps"
@@ -146,7 +163,7 @@ jobs:
               open(p, 'wb').write(d)
               print('cpu subtype -> arm64e (0x80000002)')
           PY
-          ldid -S "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"
+          if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"; else codesign --force --sign - "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"; fi
           file "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"
           cp "$M/out/ios/libarcturus-engine.a" "$RUNNER_TEMP/out/libarcturus-engine.a"
           cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"
