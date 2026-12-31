@@ -66,9 +66,17 @@ jobs:
           tail -10 "$RUNNER_TEMP/mk-mesa-host.log"
           # Checkout mtimes are arbitrary; remove the committed A635 fixture
           # headers so make cannot treat them as up to date and skip regeneration.
-          rm -f "$M"/validation/fixtures/*.hpp
+          # Only regenerate the _air.hpp subset that upstream generated with the
+          # plain ir3_compiler; the _bc.hpp-only kernels rely on Arcturus's
+          # runtime lowerings (lowerUclz, custom function linking) and are not
+          # valid `make air-fixtures` targets.
+          cd "$M"
+          mapfile -t AIR_TARGETS < <(ls validation/fixtures/*_air.hpp)
+          echo "regenerating ${#AIR_TARGETS[@]} existing _air.hpp fixtures"
+          rm -f validation/fixtures/*.hpp
           LLVM_AS_BIN=$(command -v llvm-as || command -v llvm-as-18 || ls /usr/bin/llvm-as-* 2>/dev/null | head -1)
-          make -s -C "$M" fixtures air-fixtures CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
+          make -s -C "$M" fixtures CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
+          make -s -C "$M" "${AIR_TARGETS[@]}" CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
           grep -m2 -E 'for Adreno .*chip id|chip id' "$M/validation/fixtures/fill_id_air.hpp"
           grep -qE '0x0*6040001' "$M/validation/fixtures/fill_id_air.hpp"
           grep -qE '0x0*6040001' "$M/validation/fixtures/fill_id.hpp"
