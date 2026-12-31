@@ -154,6 +154,9 @@ jobs:
           # (validation/fixtures/*_air.hpp and *.hpp) for A640 rather than A635.
           "$M/tools/mk-mesa-host.sh" > "$RUNNER_TEMP/mk-mesa-host.log" 2>&1 || { tail -100 "$RUNNER_TEMP/mk-mesa-host.log"; exit 1; }
           tail -5 "$RUNNER_TEMP/mk-mesa-host.log"
+          # Checkout mtimes are arbitrary; remove the committed A635 fixture
+          # headers so make cannot treat them as up to date and skip regeneration.
+          rm -f "$M"/validation/fixtures/*.hpp
           make -s -C "$M" fixtures air-fixtures CHIP_ID="$CHIP_ID" -j"$(nproc)"
           grep -m1 'chip id' "$M/validation/fixtures/fill_id_air.hpp" || true
 
