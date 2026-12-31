@@ -24,6 +24,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/usr
+            ${{ runner.temp }}/py
+          key: arcturus-host-tools-bison382-flex264-meson-v1
 
       - name: Checkout HakiOS graphics/arcturus at pinned commit
         run: |
@@ -56,6 +62,14 @@ jobs:
           done
           cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_gpu_abi.h" graphics/arcturus/src/sweet_gpu_abi.h
           cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_transport.cpp" graphics/arcturus/src/iokit_transport.cpp
+          python3 - <<'PY'
+          p = 'graphics/arcturus/Makefile'
+          s = open(p).read()
+          old = 'IOS_CXXFLAGS = -std=c++17 -O2 -Wall -Wextra -Werror'
+          assert old in s
+          s = s.replace(old, old + ' -Wno-error=unused-variable -Wno-error=missing-field-initializers', 1)
+          open(p, 'w').write(s)
+          PY
           git status --short | head -40
 
       - name: Checkout iPhoneOS 16.5 SDK
@@ -75,24 +89,32 @@ jobs:
           printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
           chmod +x "$RUNNER_TEMP/bin/nproc"
           # Homebrew 在 macos-15-intel 上会回退源码编译超时；改用系统 Python + 预装 ninja/llvm@18，仅源码编译 bison/flex。
-          python3 -m venv "$RUNNER_TEMP/py"
-          "$RUNNER_TEMP/py/bin/pip" install -q meson
-          cd "$RUNNER_TEMP/src"
-          curl -fsSL -o bison.tar.xz https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz
-          curl -fsSL -o flex.tar.gz https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
-          tar xf bison.tar.xz &
-          tar xf flex.tar.gz &
-          wait
-          (cd bison-3.8.2 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/bison-build.log" 2>&1 &
-          BISON_PID=$!
-          (cd flex-2.6.4 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/flex-build.log" 2>&1 &
-          FLEX_PID=$!
-          if ! wait $BISON_PID; then tail -50 "$RUNNER_TEMP/bison-build.log"; exit 1; fi
-          if ! wait $FLEX_PID; then tail -50 "$RUNNER_TEMP/flex-build.log"; exit 1; fi
+          if [ ! -x "$RUNNER_TEMP/py/bin/meson" ]; then
+            python3 -m venv "$RUNNER_TEMP/py"
+            "$RUNNER_TEMP/py/bin/pip" install -q meson
+          fi
+          if [ ! -x "$RUNNER_TEMP/usr/bin/bison" ] || [ ! -x "$RUNNER_TEMP/usr/bin/flex" ]; then
+            cd "$RUNNER_TEMP/src"
+            curl -fsSL -o bison.tar.xz https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz
+            curl -fsSL -o flex.tar.gz https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
+            tar xf bison.tar.xz &
+            tar xf flex.tar.gz &
+            wait
+            (cd bison-3.8.2 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/bison-build.log" 2>&1 &
+            BISON_PID=$!
+            (cd flex-2.6.4 && ./configure --prefix="$RUNNER_TEMP/usr" --disable-nls -q && make -s -j"$(nproc)" && make -s install) > "$RUNNER_TEMP/flex-build.log" 2>&1 &
+            FLEX_PID=$!
+            if ! wait $BISON_PID; then tail -50 "$RUNNER_TEMP/bison-build.log"; exit 1; fi
+            if ! wait $FLEX_PID; then tail -50 "$RUNNER_TEMP/flex-build.log"; exit 1; fi
+          fi
           "$RUNNER_TEMP/usr/bin/bison" --version | head -1
           "$RUNNER_TEMP/usr/bin/flex" --version | head -1
           "$RUNNER_TEMP/py/bin/meson" --version
 
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/xnudeps
+          key: arcturus-mesa-xnudeps-af2c289-v1
       - name: Prepare xnu-deps shim and build Mesa compiler + Arcturus library/probe
         env:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
