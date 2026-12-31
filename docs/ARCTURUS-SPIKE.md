@@ -1,6 +1,6 @@
 # Arcturus Engine 移植评估（限时 spike）
 
-> 状态：2026-12-31 · 评估分支 `arcturus-spike` · **不修改正式镜像 / 不改生产 GPU 路线**
+> 状态：2026-12-31 · 评估分支 `arcturus-spike` · **S1/S2/S3 实机通过（probe 226 ok / 4 FAIL，0 GPU hang/fault/reset）** · 不修改正式镜像 / 不改生产 GPU 路线；最新实机结果见第 8 节
 >
 > 目标：判定 HakiOS 的 Arcturus Engine（原生 Metal 驱动）能否接到 raphael 现有 `SweetAccelerator` 上，先产出编译依赖清单与 `BoardGPU` ↔ `SweetAccelerator` 对照表，再用最小代价做编译/运行时/离屏验证。
 
@@ -148,3 +148,35 @@
 3. **surface 尾部越界读**：iOS 26 的 CoreAnimation 渲染色器是否按 4 行对齐读超过 `allocSize`；若触发 SMMU fault，只能走内核 surface 描述符映射（重复最后一页）而不是用户态 BoImport。
 4. **cache 维护**：Sweet v1 的 SMMU 页默认属性 + shim 显式 flush 是否足够；先以 S2 清屏读回和 S4 首帧为准。
 5. **`ArcturusEngine.bundle` 路径**：raphael 的系统卷/overlay 是否允许新增 `/System/Library/Extensions/ArcturusEngine.bundle` 且不改系统卷完整性；若不行则把 `MetalPluginName` 指向已有可写路径或使用类似 `HakiosMetal` 的符号链接方案。
+
+
+## 8. 实机探针结果（2026-12-31，Sweet v2 transport 验证）
+
+### 8.1 构建链修复（A640 fixtures + LLVM 18）
+
+- 首轮 probe 使用上游预编译 fixtures 时实机日志 28 ok / 41 FAIL：所有 AIR shader dispatch 从首个 compute 起触发 `SWEET GPU: v2 fence wait: GPU hang or fault ... reset`，另有 7 个前端编译测试报 `reader: unsupported module record 20`。
+- 根因：上游 `validation/fixtures/*_air.hpp` 默认按 A635（chip id `0x06030500`，a6xx gen4）生成，实机 raphael 是 A640（`0x06040001`，gen2）；gen4 IR3 在 gen2 上会写错寄存器/越界。`*_bc.hpp` 由 LLVM 23 生成，HakiOS `air_module.c` 仅接受 module records 1/2/3/5/7/8/11/13/16/17。
+- 修复：`.github/workflows/arcturus-spike-build.yml` 拆成两个 job：
+  - Linux `build-fixtures`：Ubuntu 安装 `llvm-18`，`tools/mk-mesa-host.sh` 构建 host Mesa（`xnudeps` 缓存），按 `CHIP_ID=0x06040001` 重新生成 59 个 `_air.hpp` + 2 个 raw + 36 个 LLVM 18 `_bc.hpp`（fixture 头 `FD640 (chip id 0x6040001, gen 6)`）。
+  - macOS `build-arcturus`：下载 `arcturus-a640-fixtures` 覆盖后编译 `ArcturusEngine.bundle`/`libarcturus-engine.a`/`arcturus-engine-probe`，并 `codesign --force --sign -` 签名 probe。
+- 提交 `dfa6e8b0`，GitHub Actions run `52890790011` SUCCESS；新 artifact `arcturus-engine-bundle`（ID `18298409338`）与 `arcturus-a640-fixtures`（ID `18299061722`）。
+
+### 8.2 新 probe 镜像与实机日志
+
+- 镜像 `shim-444-arcturus-probe-llvm18-auto60.img`：85,938,176 B，md5 `218f77f7a7b5f6c03c3e06a77cd8d19f`，由 `mk_arcturus_probe.py --probe ... --out ...` 基于 `shim-444-a640stage20-auto60.img` 生成，仅新增 probe 与 launchd job；TWRP `dd` 写入 `/dev/block/sde49` 后整镜像回读 md5 一致。
+- 实机：2026-12-31 11:14 手动重启进入诊断镜像，11:16 回落 fastboot，11:18 进 TWRP 后回收日志：`D:\hktmp\fetched\at2_private_var_local_arcturus-probe.log`（旧 at1 日志为前缀，新 run 从第二个 `probe: GPU 0` 起）与 `at2_private_var_local_mtl2.log`。
+- 新 run：**226 ok / 4 FAIL**，`mtl2.log` 显示 GPU 0 faults 0，**无 GPU hang / SMMU fault / reset**。Sweet v2 transport 基础链路（GPU 识别 `0x6040001` 675MHz、BO alloc/map/import/cpu map、fence/status/timestamp、40 command buffers in flight、16MB CP_MEMCPY ~858MB/s）、raw `fill_id`、所有 `_air.hpp`/`_bc.hpp` compute dispatch、纹理 copy/sample/fill、MSAA、mipmap、sampler、depth/stencil、triangle/quad、200 draws、UBWC、GMEM binned 与 5 blended triangles 全部通过。
+
+### 8.3 剩余 4 项 FAIL（均非 transport 故障）
+
+| 项 | 实际输出 | 原因 / 判定 |
+|---|---|---|
+| `bicubic over a step` | 与 linear filter 无超舍入差异、alpha 无异常 | A640 gen2 没有 cubic filter，hotdogb `arcturus-a640.patch` 在 `src/texture.cpp` 显式把 cubic 回退为 linear；已知 A640 硬件/回退差异，非 shim 问题 |
+| `a depth test with no depth attachment: ACCEPTED` | runtime 接受该 draw | runtime 按 Metal 语义在无 depth attachment 时不执行 depth test（`src/render.cpp` 注释明确），探针负向断言仍期待拒绝；属上游探针过期断言 |
+| `GMEM: 5 blended triangles ... in 12 tiles` | 与 sysmem 逐像素差 0；无 load 的 twin 差 2,740,432；tiles=12（预期 24） | A640 1MB GMEM 的 bin 计划为 12 tiles；探针硬编码 24（A635 512KB GMEM）。像素结果正确，属探针参数假设过期 |
+| `compile tex_fill.ll on the phone` | 96 words，与 host fixture 不同；layout 与 texture fields 相同 | host Linux Mesa（`debugoptimized`）与 iOS Mesa/clang 构建代码生成词差异；fixture 路径的 `tex_fill` dispatch 已通过，属待查的 host/device 编译一致性小项 |
+
+### 8.4 结论与下一步（S4）
+
+- **S2/S3 验收通过**：Arcturus Engine 经 `SweetAccelerator` v2 transport shim 已在 raphael A640 实机完成全量探针（226/230），运输层、BO/import/fence/cache、compute/render/纹理/采样/MSAA/GMEM 均无 hang/fault/reset。阶段结论为**路线级可行**，下一步进入 S4 集成验证。
+- **S4 计划**：在独立诊断 overlay 放入 `ArcturusEngine.bundle`（`/System/Library/Extensions/` 或 `MetalPluginName` 指向路径），用独立 boot-arg（默认关闭）在诊断内核里把 `SweetAccelerator` 发布的 `MetalPluginName`/`MetalPluginClassName` 切到 `ArcturusEngine`/`ArcturusDevice`，先小范围验证 SpringBoard/单 App clear 或 triangle；生产默认仍保留 HotMetal2 + metal2vulkan + Turnip，正式 overlay 保持干净，不自动重启设备。
