@@ -1,3 +1,95 @@
+diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
+index b8abeaf..c3b7e73 100644
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
+ 	NSUInteger _deallocLength;
+ 	NSUInteger _askedSamples;           /* a multisample texture given fewer samples than asked (hm_target_samples): what it answers */
+ 	MTLPixelFormat _askedFormat;        /* a Depth16Unorm texture, kept as Depth32Float (hm_depth16): the format it answers */
++	ArcturusBuffer *_backingBuffer;     /* the MTLBuffer whose bytes this texture is a view of (overBuffer), retained */
++	NSUInteger _backingBufferOffset;    /* ... and where its first row starts in them */
+ }
+ - (instancetype)initWithHakiosDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
+ 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
+ - (arcturus_engine_texture *)hakiosTexture;
+ - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
++- (void)hakiosSetBuffer:(ArcturusBuffer *)buffer offset:(NSUInteger)offset;
+ - (void)hakiosShadow:(IOSurfaceRef)surface;
+ - (BOOL)hakiosIsShadow;
+ - (BOOL)hakiosIsTurned;
+@@ -5844,6 +5847,8 @@ HM_REFUSES_OUT_LOUD
+ {
+ 	MTLTextureUsage usage;
+ 	arcturus_engine_texture *texture;
++	ArcturusTexture *made;
++	BOOL overBuffer = YES;
+ 
+ 	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
+ 		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
+@@ -5856,6 +5861,7 @@ HM_REFUSES_OUT_LOUD
+ 						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
+ 						  (uint64_t)bytesPerRow);
+ 	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
++		overBuffer = NO;
+ 		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
+ 
+ 		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
+@@ -5877,7 +5883,16 @@ HM_REFUSES_OUT_LOUD
+ 			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
+ 		return nil;
+ 	}
+-	return [[ArcturusTexture alloc] initWithHakiosDevice:_device texture:texture descriptor:descriptor usage:usage];
++	made = [[ArcturusTexture alloc] initWithHakiosDevice:_device texture:texture descriptor:descriptor usage:usage];
++
++	/* Metal's -buffer, -bufferOffset and -rootResource on the view are what the caller asked this method for:
++	 * IconRendering keeps the MTLTexture's buffer as a weak reference and unwraps it unconditionally, so a
++	 * texture that is a view of this buffer has to name it here (and hold it, since the view outlives the
++	 * caller's wrapper). A copied fallback texture is not a view of the buffer and stays buffer-less. */
++	if (overBuffer) {
++		[made hakiosSetBuffer:self offset:offset];
++	}
++	return made;
+ }
+ 
+ /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
+@@ -5959,6 +5974,7 @@ HM_REFUSES_OUT_LOUD
+ 	if (_iosurface != NULL) {
+ 		CFRelease(_iosurface);
+ 	}
++	[_backingBuffer release];
+ 	free(_shadowBase);
+ 	if (_turnedSurface != NULL) {
+ 		arcturus_engine_texture_free(_turnedSurface);
+@@ -6053,8 +6069,8 @@ HM_REFUSES_OUT_LOUD
+ - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
+ - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
+ - (id)rootResource                  { return self; }
+-- (id)buffer                        { return nil; }   /* not a view of an MTLBuffer either: the memory is the texture's own */
+-- (NSUInteger)bufferOffset          { return 0; }
++- (id)buffer                        { return _backingBuffer; }   /* the MTLBuffer a -newTextureWithDescriptor:offset:bytesPerRow: view was made from */
++- (NSUInteger)bufferOffset          { return _backingBufferOffset; }
+ - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
+ - (IOSurfaceRef)iosurface           { return _iosurface; }
+ - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
+@@ -6241,6 +6257,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+ 	hm_fps_shadow(YES, hm_now() - began);
+ }
+ 
++- (void)hakiosSetBuffer:(ArcturusBuffer *)buffer offset:(NSUInteger)offset
++{
++	if (buffer == _backingBuffer) {
++		_backingBufferOffset = offset;
++		return;
++	}
++	[buffer retain];
++	[_backingBuffer release];
++	_backingBuffer = buffer;
++	_backingBufferOffset = offset;
++}
++
+ - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
+ {
+ 	if (surface != NULL) {
 diff --git a/graphics/arcturus/src/fake_gpu.cpp b/graphics/arcturus/src/fake_gpu.cpp
 index 06e0d30..61f87b3 100644
 --- a/graphics/arcturus/src/fake_gpu.cpp
@@ -62,6 +154,19 @@ index e5b219b..94ba50c 100644
      case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
          out->ifmt = R2D_INT32;
          for (uint32_t i = 0; i < channels; i++) {
+diff --git a/graphics/arcturus/src/texture.cpp b/graphics/arcturus/src/texture.cpp
+index 96bbffe..7842005 100644
+--- a/graphics/arcturus/src/texture.cpp
++++ b/graphics/arcturus/src/texture.cpp
+@@ -1097,6 +1097,8 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
+         {0x41303038u, 1},   // 'A008': alpha alone, a byte (a CAMetalLayer's mask: the Astronomy wallpaper's R8Unorm over it)
+         {0x77343061u, 8},   // 'w40a': the 64-bit XR colour, read as the half floats it holds here (texture.hpp, BGRA10_XR)
+         {0x26773372u, 4},   // '&w3r': the 32-bit XR colour (compressed on Apple's GPUs), as BGRA8 here (the kernel says 'BGRA')
++        {0x77333072u, 4},   // 'w30r': the 32-bit XR colour CoreAnimation keeps for wide-gamut backdrops, as BGRA8 here: HakiOS'
++                            // MiniIOSurface.cpp rewrites it to 'BGRA', our SweetIOSurface hands it through by name
+         {0x4c303068u, 2},   // 'L00h': one half
+         {0x4c303066u, 4},   // 'L00f': one float
+         {0x32433068u, 4},   // '2C0h': two halves
 diff --git a/graphics/arcturus/validation/render_test.cpp b/graphics/arcturus/validation/render_test.cpp
 index 8e80c3f..7f82a08 100644
 --- a/graphics/arcturus/validation/render_test.cpp
@@ -78,16 +183,3 @@ index 8e80c3f..7f82a08 100644
      };
      for (const Case& c : cases) {
          Rig r;
-diff --git a/graphics/arcturus/src/texture.cpp b/graphics/arcturus/src/texture.cpp
-index 96bbffe..7842005 100644
---- a/graphics/arcturus/src/texture.cpp
-+++ b/graphics/arcturus/src/texture.cpp
-@@ -1097,6 +1097,8 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
-         {0x41303038u, 1},   // 'A008': alpha alone, a byte (a CAMetalLayer's mask: the Astronomy wallpaper's R8Unorm over it)
-         {0x77343061u, 8},   // 'w40a': the 64-bit XR colour, read as the half floats it holds here (texture.hpp, BGRA10_XR)
-         {0x26773372u, 4},   // '&w3r': the 32-bit XR colour (compressed on Apple's GPUs), as BGRA8 here (the kernel says 'BGRA')
-+        {0x77333072u, 4},   // 'w30r': the 32-bit XR colour CoreAnimation keeps for wide-gamut backdrops, as BGRA8 here: HakiOS'
-+                            // MiniIOSurface.cpp rewrites it to 'BGRA', our SweetIOSurface hands it through by name
-         {0x4c303068u, 2},   // 'L00h': one half
-         {0x4c303066u, 4},   // 'L00f': one float
-         {0x32433068u, 4},   // '2C0h': two halves
