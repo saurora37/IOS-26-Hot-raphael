@@ -45,12 +45,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bison flex meson ninja-build pkg-config libdrm-dev python3-venv llvm build-essential
+          sudo apt-get install -y -qq bison flex meson ninja-build pkg-config libdrm-dev python3-venv llvm-18 build-essential
           meson --version
           ninja --version
-          LLVM_AS_BIN=$(command -v llvm-as || command -v llvm-as-18 || ls /usr/bin/llvm-as-* 2>/dev/null | head -1)
+          LLVM_AS_BIN=$(command -v llvm-as-18 || ls /usr/lib/llvm-18/bin/llvm-as 2>/dev/null | head -1)
           test -x "$LLVM_AS_BIN"
           "$LLVM_AS_BIN" --version | head -1
+          "$LLVM_AS_BIN" --version | grep -q 'version 18\.' || { echo "need LLVM 18 bitcode for HakiOS AIR reader"; exit 1; }
 
       - uses: actions/cache@v4
         with:
@@ -75,7 +76,7 @@ jobs:
           mapfile -t BC_TARGETS < <(ls validation/fixtures/*_bc.hpp)
           echo "regenerating ${#AIR_TARGETS[@]} _air.hpp and ${#BC_TARGETS[@]} _bc.hpp fixtures"
           rm -f validation/fixtures/*.hpp
-          LLVM_AS_BIN=$(command -v llvm-as || command -v llvm-as-18 || ls /usr/bin/llvm-as-* 2>/dev/null | head -1)
+          LLVM_AS_BIN=$(command -v llvm-as-18 || ls /usr/lib/llvm-18/bin/llvm-as 2>/dev/null | head -1)
           make -s -C "$M" fixtures CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
           make -s -C "$M" "${AIR_TARGETS[@]}" "${BC_TARGETS[@]}" CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
           grep -m2 -E 'for Adreno .*chip id|chip id' "$M/validation/fixtures/fill_id_air.hpp"
