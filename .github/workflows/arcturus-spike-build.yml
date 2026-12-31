@@ -70,7 +70,8 @@ jobs:
       - name: Install host build tools
         run: |
           set -euo pipefail
-          brew install meson ninja bison flex llvm lld ldid openssl@3
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install meson bison flex ldid
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
           chmod +x "$RUNNER_TEMP/bin/nproc"
@@ -80,7 +81,7 @@ jobs:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          export PATH="$RUNNER_TEMP/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$(brew --prefix llvm@18 2>/dev/null || brew --prefix llvm 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
           export THEOS="$RUNNER_TEMP/theosroot"
           export DARWIN_SDK="$SDK"
           export XNUDEPS="$RUNNER_TEMP/xnudeps"
@@ -116,7 +117,7 @@ jobs:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
         run: |
           set -euo pipefail
-          export PATH="$RUNNER_TEMP/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          export PATH="$RUNNER_TEMP/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$(brew --prefix llvm@18 2>/dev/null || brew --prefix llvm 2>/dev/null || echo /usr/local/opt/llvm)/bin:$PATH"
           export THEOS="$RUNNER_TEMP/theosroot"
           export DARWIN_SDK="$SDK"
           export XNUDEPS="$RUNNER_TEMP/xnudeps"
