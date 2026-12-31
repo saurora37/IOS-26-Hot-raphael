@@ -1,6 +1,10 @@
 name: arcturus-spike-sign-probe
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/arcturus-spike-sign-probe.yml"
 
 permissions:
   actions: read
