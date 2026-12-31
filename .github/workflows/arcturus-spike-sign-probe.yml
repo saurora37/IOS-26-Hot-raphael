@@ -1,0 +1,32 @@
+name: arcturus-spike-sign-probe
+
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  sign:
+    runs-on: macos-15-intel
+    steps:
+      - name: Download existing arcturus artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: arcturus-engine-bundle
+          path: in
+          run-id: 52878310012
+          repository: saurora37/IOS-26-Hot-raphael
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Ad-hoc sign probe
+        run: |
+          set -euo pipefail
+          codesign --force --sign - in/arcturus-engine-probe
+          file in/arcturus-engine-probe
+          codesign -dv in/arcturus-engine-probe 2>&1 || true
+      - name: Upload signed probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: arcturus-probe-signed
+          path: in/arcturus-engine-probe
+          if-no-files-found: error
