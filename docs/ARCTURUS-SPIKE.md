@@ -180,3 +180,44 @@
 
 - **S2/S3 验收通过**：Arcturus Engine 经 `SweetAccelerator` v2 transport shim 已在 raphael A640 实机完成全量探针（226/230），运输层、BO/import/fence/cache、compute/render/纹理/采样/MSAA/GMEM 均无 hang/fault/reset。阶段结论为**路线级可行**，下一步进入 S4 集成验证。
 - **S4 计划**：在独立诊断 overlay 放入 `ArcturusEngine.bundle`（`/System/Library/Extensions/` 或 `MetalPluginName` 指向路径），用独立 boot-arg（默认关闭）在诊断内核里把 `SweetAccelerator` 发布的 `MetalPluginName`/`MetalPluginClassName` 切到 `ArcturusEngine`/`ArcturusDevice`，先小范围验证 SpringBoard/单 App clear 或 triangle；生产默认仍保留 HotMetal2 + metal2vulkan + Turnip，正式 overlay 保持干净，不自动重启设备。
+
+## 9. S4 实机集成结果（2026-12-31，SpringBoard/backboardd 全链路出图）
+
+### 9.1 内核与镜像
+
+- 新增生产内核补丁 `xnu/patches-26/0410-sweet-accel-arcturus-plugin-switch.patch`：`SweetAccelerator::start` 解析 boot-arg `arcturus=1`，非零时发布 `MetalPluginName=ArcturusEngine`、`MetalPluginClassName=ArcturusDevice`、`IOGLBundleName=ArcturusEngine`；默认（含生产 `hotmtl=2`）保持 `HotMetal2`/`HotMTL2Device` 不变。
+- 补丁提交至 `saurora37/IOS-26-Hot` 分支 `ci/sb16`（commit `969df15385aae01e6194180965f1857f9732d303`）；GitHub Actions xnu run `52894072126`（run_number `415`）SUCCESS，release `xnu-415` 的 `kernel.development.sweet`（asset id `975794319`，22,277,200 B，md5 `f8eb0f3a207337822d12cb0ee2eb5f89`）含 `ArcturusEngine`/`ArcturusDevice`/`arcturus`。
+- 诊断镜像由 `shim-392-sweetshot.img` 生成：嵌入新内核，overlay 增加 `System/Library/Extensions/ArcturusEngine.bundle`（`ArcturusEngine` + `Info.plist` + `_CodeSignature/CodeResources`），修改 `System/Library/xpc/launchd.plist` 为 SpringBoard/backboardd 增加 `StandardOutPath`/`StandardErrorPath`（`/private/var/local/arcturus-{sb,bb}.{out,err}.log`），cmdline 追加 `arcturus=1`（保留 `hotmtl=2 sweetgpu=1` 等诊断参数）。正式 overlay/生产路线未改动。
+- `shim-445-arcturus-s4.img`（`flamereboot=0`，md5 `d6308df43af7e3695347c81e98067a1b`）、`shim-445-arcturus-s4-auto60.img`（md5 `69ce6625232dfa662ed4b00cc4257b5e`）、`shim-445-arcturus-s4-auto300.img`（md5 `5edfcc9e69aa82ad6452ca223f9a31ef`），均 85,282,816 B，TWRP `dd` 写入 `/dev/block/sde49` 后整镜像回读 md5 一致。
+
+### 9.2 S4 auto60 首轮（加载成功，启动早期被看门狗截断）
+
+- 实机 ring：`SWEET MTL: IOAcceleratorES published (MetalPluginName ArcturusEngine)`；SpringBoard 与 backboardd 均成功打开 `IOAcceleratorES v2`，ArcturusEngine 报告 `device: Adreno 640 (Arcturus Engine 2.0, chip 0x6040001) on IOAcceleratorES`，feature profile 1（Apple1/Apple2/Common1），机内编译并特化 `siriChipVert`、`VfxXgh` 等管线；backboardd 提交 1 个 command buffer，GPU 5 ms 完成，无 hang/fault/reset。
+- 但 `flamereboot=60` 在启动约 78 s 触发时 SpringBoard 刚建立 surface，30 s 后回落 fastboot；slot0 抓帧仍为内核日志文本，UI 帧尚未画出。因此生成 300 s 看门狗版本继续验证。
+
+### 9.3 S4b auto300 完整结果（核心目标达成）
+
+镜像 `shim-445-arcturus-s4-auto300.img` 实机运行约 318 s（`FLAME WDT: flamereboot=300 reached` 后回落 fastboot），全程无 GPU hang / SMMU fault / reset / panic（`SMP --- sample` 为每 120 s 调试栈采样，非 panic）。
+
+- **插件加载**：`SpringBoard`、`backboardd`、`iconservicesagent`、`WidgetRenderer_Default` 均加载 `ArcturusEngine`，设备均为 `Adreno 640 (Arcturus Engine 2.0, chip 0x6040001)`，`maxCommandBufferCount=64`，feature profile 1。
+- **真实 shader 编译**：`fa16dhmha4`、`siriChipVert`、`VfxXgh` 等 iOS 26 SpringBoard/backboardd shader 由 Arcturus 在机内完成 AIR→IR3 编译与函数常量特化，无预编译 binary archive 命中。
+- **持续出图**：
+  - `SWEET GPU: present: 1500 frames, avg cache clean 565 us, GPU blit 15 us`（统计至 1500 帧；`avg cache clean` 565–836 us）。
+  - `SWEET GPU: stage: 300 copies x 4`，`avg flush 2208–2740 us`，`dropped total 89`。
+  - `SWEET FB: 5s` UI 活跃窗口出现 `37.2 fps`、`50.4 fps`、`30–32.8 fps` 等，`avg panel copy 0.8–2.7 ms`；静态/待机窗口 0.2–7 fps。
+  - `SWEET GPU: 5s` 活跃窗口每 5 s 提交数百个 command buffer（如 493 / 242 / 515 / 315 / 329），`0 missed`；平均 GPU 时间约 2–5 ms，最长 47 ms，GPU busy 常见 1%–26%。GPU pool peak 320 MB（backboardd 256 MB）。
+- **交互**：ring 中 `RAPHAEL TOUCH: slot=0 down/up` 40 组事件、touch heartbeat `events=10408`，SpringBoard 持续存活到看门狗复位。
+- **首轮对比**：60 s 版本只完成加载和 1 次 backboardd 提交；300 s 版本完成完整 SpringBoard 启动、图标服务、WidgetRenderer、桌面帧呈现与触摸交互。**S4 目标“SpringBoard/backboardd 能否加载并由 Arcturus 驱动出图”已通过。**
+
+### 9.4 S4b 遗留问题
+
+1. **RG16Uint clear/blur 被拒（液态玻璃）**：backboardd 本轮 `refused` 共 248 次 = 124 次 pass-only clear + 93 次 `variable_blur_vert_lph+brim_jump_lph` draw + 31 次 `std_vert1_lph+brim_init_lph` draw；原因均为 `a Clear of RG16Uint: the 2D engine's intermediate format for it is not worked out here`。基础 UI 仍正常出图/交互，但 blur/液态玻璃相关 pass 未执行；下一步在 Arcturus 2D clear/blur 路径补 `RG16Uint` 中间格式支持并复测 `refused` 归零。
+2. **iconservicesagent 反复 SIGTRAP**：约每 10–50 s 崩在同一 `pc 0x1c04d31c0`（`bt 0x1c04d2494 ...`），随即被 launchd 重启；需结合崩溃日志符号化定位是否由 Arcturus 缺少的纹理/格式能力或既有图标缓存问题触发。
+3. **提示级/既有问题**：`MessagesBlastDoorService` 每 10–30 s SIGTRAP 与 GPU 无关（既有）；`luma_boost: left out`（2 次）、`memoryless colour attachment store not stored`（2 次）、`480-byte IOSurface rows copied`（1 次）为信息级提示，不阻塞出图。
+
+### 9.5 下一步
+
+1. 在 Arcturus 2D/clear/blur 路径实现 `RG16Uint` 中间格式，消除 backboardd 248 次 refused，补齐液态玻璃。
+2. 符号化 `iconservicesagent` 的 `pc 0x1c04d31c0` 崩溃栈并确认与 Arcturus 的关系。
+3. 上述收尾后评估 DCVS、shader cache、UBWC 等性能项，再决定是否将 Arcturus 替换生产 GPU 路线（当前生产仍保持 HotMetal2 + metal2vulkan + Turnip）。
+
