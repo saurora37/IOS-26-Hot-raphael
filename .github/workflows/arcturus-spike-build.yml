@@ -24,9 +24,71 @@ env:
   CHIP_ID: "0x06040001"
 
 jobs:
+  # Host Mesa/AIR fixture regeneration runs on Linux because upstream
+  # tools/mk-mesa-host.sh builds Mesa's freedreno Gallium driver (needs KMS/DRM
+  # host platform + libdrm), which does not configure on macOS.
+  build-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout HakiOS graphics/arcturus at pinned commit
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/oosexgang/hakios-xnu-kernel.git "$RUNNER_TEMP/hakios"
+          cd "$RUNNER_TEMP/hakios"
+          git sparse-checkout init --cone
+          git sparse-checkout set graphics/arcturus
+          git fetch --depth 1 origin "$HAKIOS_PIN"
+          git checkout FETCH_HEAD
+
+      - name: Install Linux host build tools and libdrm
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex meson ninja-build pkg-config libdrm-dev python3-venv llvm build-essential
+          meson --version
+          ninja --version
+          LLVM_AS_BIN=$(command -v llvm-as || command -v llvm-as-18 || ls /usr/bin/llvm-as-* 2>/dev/null | head -1)
+          test -x "$LLVM_AS_BIN"
+          "$LLVM_AS_BIN" --version | head -1
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/xnudeps
+          key: arcturus-mesa-host-xnudeps-af2c289-v1
+
+      - name: Build host Mesa with AIR front end and regenerate A640 fixtures
+        run: |
+          set -euo pipefail
+          export XNUDEPS="$RUNNER_TEMP/xnudeps"
+          M="$RUNNER_TEMP/hakios/graphics/arcturus"
+          "$M/tools/mk-mesa-host.sh" > "$RUNNER_TEMP/mk-mesa-host.log" 2>&1 || { tail -120 "$RUNNER_TEMP/mk-mesa-host.log"; exit 1; }
+          tail -10 "$RUNNER_TEMP/mk-mesa-host.log"
+          # Checkout mtimes are arbitrary; remove the committed A635 fixture
+          # headers so make cannot treat them as up to date and skip regeneration.
+          rm -f "$M"/validation/fixtures/*.hpp
+          LLVM_AS_BIN=$(command -v llvm-as || command -v llvm-as-18 || ls /usr/bin/llvm-as-* 2>/dev/null | head -1)
+          make -s -C "$M" fixtures air-fixtures CHIP_ID="$CHIP_ID" LLVM_AS="$LLVM_AS_BIN" -j"$(nproc)"
+          grep -m2 -E 'for Adreno .*chip id|chip id' "$M/validation/fixtures/fill_id_air.hpp"
+          grep -qE '0x0*6040001' "$M/validation/fixtures/fill_id_air.hpp"
+          grep -qE '0x0*6040001' "$M/validation/fixtures/fill_id.hpp"
+          cp "$M/out/host/kernels/fill_id.listing" "$M/validation/fixtures/fill_id.listing"
+          ls "$M/validation/fixtures" | wc -l
+
+      - name: Upload A640 fixtures
+        uses: actions/upload-artifact@v4
+        with:
+          name: arcturus-a640-fixtures
+          path: |
+            ${{ runner.temp }}/hakios/graphics/arcturus/validation/fixtures/*.hpp
+            ${{ runner.temp }}/hakios/graphics/arcturus/validation/fixtures/fill_id.listing
+            ${{ runner.temp }}/mk-mesa-host.log
+          if-no-files-found: error
+
   build-arcturus:
+    needs: build-fixtures
     runs-on: macos-15-intel
-    timeout-minutes: 150
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -76,6 +138,12 @@ jobs:
           open(p, 'w').write(s)
           PY
           git status --short | head -40
+
+      - name: Download A640 fixtures
+        uses: actions/download-artifact@v4
+        with:
+          name: arcturus-a640-fixtures
+          path: ${{ runner.temp }}/fixtures-a640
 
       - name: Checkout iPhoneOS 16.5 SDK
         run: |
@@ -148,17 +216,16 @@ jobs:
           "$XNUDEPS/host/bin/xnu-clang" --version | head -2
 
           M="$RUNNER_TEMP/hakios/graphics/arcturus"
+          # Install the A640 fixture headers regenerated on the Linux job.
+          FIX="$RUNNER_TEMP/fixtures-a640"
+          N=$(find "$FIX" -name '*.hpp' | wc -l | tr -d ' ')
+          echo "A640 fixture headers in artifact: $N"
+          test "$N" -ge 30
+          find "$FIX" -name '*.hpp' -exec cp {} "$M/validation/fixtures/" \;
+          grep -qE '0x0*6040001' "$M/validation/fixtures/fill_id_air.hpp"
+          grep -m1 'chip id' "$M/validation/fixtures/fill_id_air.hpp"
           "$M/tools/mk-mesa.sh" > "$RUNNER_TEMP/mk-mesa.log" 2>&1 || { tail -80 "$RUNNER_TEMP/mk-mesa.log"; exit 1; }
           tail -5 "$RUNNER_TEMP/mk-mesa.log"
-          # Host Mesa + AIR compiler: needed to regenerate the IR3 fixture headers
-          # (validation/fixtures/*_air.hpp and *.hpp) for A640 rather than A635.
-          "$M/tools/mk-mesa-host.sh" > "$RUNNER_TEMP/mk-mesa-host.log" 2>&1 || { tail -100 "$RUNNER_TEMP/mk-mesa-host.log"; exit 1; }
-          tail -5 "$RUNNER_TEMP/mk-mesa-host.log"
-          # Checkout mtimes are arbitrary; remove the committed A635 fixture
-          # headers so make cannot treat them as up to date and skip regeneration.
-          rm -f "$M"/validation/fixtures/*.hpp
-          make -s -C "$M" fixtures air-fixtures CHIP_ID="$CHIP_ID" -j"$(nproc)"
-          grep -m1 'chip id' "$M/validation/fixtures/fill_id_air.hpp" || true
 
           make -s -C "$M" ios MESA=1 IOS_ARCH=arm64 CHIP_ID="$CHIP_ID" XNUDEPS="$XNUDEPS" THEOS="$THEOS" DARWIN_SDK="$SDK" \
             IOS_CXX="xcrun clang++ -target arm64-apple-ios16.0 -arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
@@ -206,10 +273,10 @@ jobs:
           cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"
           if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/arcturus-engine-probe"; else codesign --force --sign - "$RUNNER_TEMP/out/arcturus-engine-probe"; fi
           cp "$RUNNER_TEMP/mk-mesa.log" "$RUNNER_TEMP/out/mk-mesa.log"
-          cp "$RUNNER_TEMP/mk-mesa-host.log" "$RUNNER_TEMP/out/mk-mesa-host.log"
+          cp "$(find "$RUNNER_TEMP/fixtures-a640" -name mk-mesa-host.log | head -1)" "$RUNNER_TEMP/out/mk-mesa-host.log"
           cp "$M/validation/fixtures/fill_id_air.hpp" "$RUNNER_TEMP/out/fill_id_air.hpp"
           cp "$M/validation/fixtures/fill_id.hpp" "$RUNNER_TEMP/out/fill_id.hpp"
-          if [ -f "$M/out/host/kernels/fill_id.listing" ]; then cp "$M/out/host/kernels/fill_id.listing" "$RUNNER_TEMP/out/fill_id.listing"; fi
+          cp "$(find "$RUNNER_TEMP/fixtures-a640" -name fill_id.listing | head -1)" "$RUNNER_TEMP/out/fill_id.listing"
           ls -l "$RUNNER_TEMP/out" "$RUNNER_TEMP/out/ArcturusEngine.bundle"
 
       - name: Upload Arcturus bundle/probe artifact
