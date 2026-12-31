@@ -221,3 +221,32 @@
 2. 符号化 `iconservicesagent` 的 `pc 0x1c04d31c0` 崩溃栈并确认与 Arcturus 的关系。
 3. 上述收尾后评估 DCVS、shader cache、UBWC 等性能项，再决定是否将 Arcturus 替换生产 GPU 路线（当前生产仍保持 HotMetal2 + metal2vulkan + Turnip）。
 
+
+
+## 10. S5/S6 实机结果：RG16Uint 与 w30r 修复生效，GPU 侧 refused 归零（2026-12-31）
+
+### 10.1 S5：RG16Uint clear 修复生效，暴露 w30r IOSurface 拒绝
+
+- **代码修复**（`src/arcturus-spike/arcturus-a640-rg16-clear.patch`，CI run `52913136241` SUCCESS，artifact `18307289626`）：
+  - `render.cpp`: `channelsOf()` 识别 16 位整数格式；`clearWords()` 为 `FMT6_16_UINT`/`FMT6_16_16_UINT`/`FMT6_16_16_16_16_UINT` 与对应 SINT 格式选择 `R2D_INT16`，按 Turnip `r2d_clear_value()` 语义把每通道放入独立 SOLID word 的低 16 位，并校验整数范围。
+  - `fake_gpu.cpp`: `execFill` 接受 `R2D_INT16` 并复用 16 位 little-endian 通道打包。
+  - `validation/render_test.cpp`: 增加 `kR16Uint`、`kRG16Uint`、`kRGBA16Uint`、`kRG16Sint` clear 打包用例；主机 `out/host/tests clear` 11 项全通过。
+- **S5 镜像**：`shim-445-arcturus-s5-auto300.img`（85,282,816 B，md5 `0239138ab89002d3e54080be06a0ef5a`，由 S4 auto300 替换 New bundle 生成）。
+- **S5 实机日志**：`D:\hktmpetched\s5_private_var_local_arcturus-{sb,bb}.err.log`、`D:\hktmp\logs5.txt`。
+  - 最后一段启动 bb.err 中 **`RG16Uint` refused = 0**（S4b 为 248 次），证明 RG16Uint clear/blur 拒绝已消除。
+  - 暴露下一层拒绝：`pixelFormat = MTLPixelFormatBGR10_XR` 的纹理包裹 `'w30r'` IOSurface 失败，格式为 `1999843442`（`0x77333072`，`'w30r'`）；整个 S5 日志共 604 次（最后一段启动 164 次）。
+  - ring：`flamereboot=300` 于 318.339s 触发，present 3000 帧，活跃 20–50 fps，无 GPU hang/SMMU fault/reset/panic；iconservicesagent 仍反复 SIGTRAP。
+
+### 10.2 S6：w30r IOSurface 修复生效，GPU 侧 refused 归零
+
+- **代码修复**（沿用同一补丁，CI run `52935003294` SUCCESS，artifact `18318170785`）：`texture.cpp` 的 `kFourCCs` 表加入 `{0x77333072u, 4}`（`'w30r'` 32-bit XR colour，按 4 字节 BGRA8 读取）。这与 HakiOS 内核 `MiniIOSurface.cpp` 将 `'w30r'` 改写为 `'BGRA'` 等价；我们的 `SweetIOSurface` 原样上报 `'w30r'`，故在 Arcturus 运行时侧对齐。新 bundle sha256 `1e78a18f6dd6176a92518af71619dae264dcf119ae8f33af64982970c9df3b95`。
+- **S6 镜像**：`shim-445-arcturus-s6-auto300.img`（85,282,816 B，md5 `9ab0dd7e71e0ed95105cbec946d78eba`）。
+- **S6 实机日志**：`D:\hktmpetched\s6_private_var_local_arcturus-{sb,bb}.err.log`、`D:\hktmp\logs6.txt`（13070 行）。
+  - **本次启动 bb.err 最后一段（行 936–953，17 行）`refused` = 0；sb.err 最后一段（行 165–203，38 行）`refused` = 0。** `RG16Uint` 与 `w30r` 均归零，液态玻璃/backdrop pass 不再被 Arcturus 拒绝。
+  - ring：`FLAME WDT: flamereboot=300 reached` 于 318.312s；present 统计到 3300 frames（avg cache clean 493–781 us、GPU blit 10–77 us）；37 条 `SWEET FB: 5s` 活跃窗口最高 43.6 fps；触控心跳 events 到 10913（errors=2）；全程无 GPU hang / SMMU fault / trigger reset / panic。
+  - **遗留**：`iconservicesagent` 仍以相同 SIGTRAP（`sig 5 code 0x600000001`，相对共享缓存偏移 `0x1b322b1c0`，slide `0xffb4000`）反复重启（S6 ring 中约 14 次）；`MessagesBlastDoorService` 旧 SIGTRAP 保持。
+
+### 10.3 当前结论与下一步
+
+- Arcturus Engine 在 raphael 上已完成：SweetAccelerator v2 transport（probe 226/230）→ SpringBoard/backboardd 实际出图与触控 → RGB16/RG16Uint blur/backdrop 与 `w30r` 广色域 IOSurface 修复；GPU 侧当前无 refused、无 GPU hang/fault/reset。诊断镜像仍是独立 `arcturus=1` 门控，正式镜像与生产 HotMetal2 + metal2vulkan + Turnip 路线未改动。
+- 下一步：符号化 `iconservicesagent` 的 `0x1b322b1c0` 崩溃栈（确认是否与 Arcturus 纹理/格式能力或既有图标缓存有关）；随后做正式切换评估与回归（不直接改正式默认）。
