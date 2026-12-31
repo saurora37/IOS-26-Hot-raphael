@@ -1,0 +1,80 @@
+diff --git a/graphics/arcturus/src/fake_gpu.cpp b/graphics/arcturus/src/fake_gpu.cpp
+index 06e0d30..61f87b3 100644
+--- a/graphics/arcturus/src/fake_gpu.cpp
++++ b/graphics/arcturus/src/fake_gpu.cpp
+@@ -993,6 +993,8 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
+         want = R2D_FLOAT16;
+         break;
+     case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: want = R2D_FLOAT32; break;
++    case FMT6_16_UINT: case FMT6_16_16_UINT: case FMT6_16_16_16_16_UINT:
++    case FMT6_16_SINT: case FMT6_16_16_SINT: case FMT6_16_16_16_16_SINT: want = R2D_INT16; break;
+     case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: want = R2D_INT32; break;
+     case FMT6_8_UINT: want = R2D_INT8; break;
+     default: break;
+@@ -1079,7 +1081,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
+             pixel[0] = uint8_t(v);
+             pixel[1] = uint8_t(v >> 8);
+         }
+-    } else if (ifmt == R2D_FLOAT16) {
++    } else if (ifmt == R2D_FLOAT16 || ifmt == R2D_INT16) {
+         for (uint32_t i = 0; i < bpp / 2; i++) { uint16_t v = uint16_t(c[i]); memcpy(pixel + 2 * i, &v, 2); }
+     } else {
+         for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
+diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
+index e5b219b..94ba50c 100644
+--- a/graphics/arcturus/src/render.cpp
++++ b/graphics/arcturus/src/render.cpp
+@@ -532,7 +532,7 @@ struct ClearWords {
+ uint32_t channelsOf(const FormatInfo& f) {
+     switch (f.fmt6) {
+     case FMT6_8_UNORM: case FMT6_16_FLOAT: case FMT6_32_UINT: case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_UINT: case FMT6_16_SINT: return 1;
+-    case FMT6_8_8_UNORM: case FMT6_16_16_FLOAT: case FMT6_32_32_FLOAT: return 2;
++    case FMT6_8_8_UNORM: case FMT6_16_16_FLOAT: case FMT6_16_16_UINT: case FMT6_16_16_SINT: case FMT6_32_32_FLOAT: return 2;
+     case FMT6_5_6_5_UNORM: case FMT6_11_11_10_FLOAT: return 3;
+     default: return 4;
+     }
+@@ -570,6 +570,28 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
+         out->ifmt = R2D_FLOAT32;
+         for (uint32_t i = 0; i < channels; i++) out->value[i] = fui(float(colour[i]));
+         return true;
++    // (turnip's format_to_ifmt picks by the red channel's size: R2D_INT16 for every 16-bit integer format, tu_clear_blit.cc:55-59;
++    // r2d_clear_value puts each channel in its own SOLID word, and the hardware reads the low 16 bits of each)
++    case FMT6_16_UINT: case FMT6_16_16_UINT: case FMT6_16_16_16_16_UINT:
++        out->ifmt = R2D_INT16;
++        for (uint32_t i = 0; i < channels; i++) {
++            const double c = colour[i];
++            if (c < 0.0 || c > 65535.0 || c != std::floor(c)) {
++                return refuse(why, "a clear colour of " + std::to_string(c) + " in channel " + n(i) + " of " + f.name + ": an integer target takes whole numbers 0 to 65535");
++            }
++            out->value[i] = uint32_t(c);
++        }
++        return true;
++    case FMT6_16_SINT: case FMT6_16_16_SINT: case FMT6_16_16_16_16_SINT:
++        out->ifmt = R2D_INT16;
++        for (uint32_t i = 0; i < channels; i++) {
++            const double c = colour[i];
++            if (c < -32768.0 || c > 32767.0 || c != std::floor(c)) {
++                return refuse(why, "a clear colour of " + std::to_string(c) + " in channel " + n(i) + " of " + f.name + ": an integer target takes whole numbers -32768 to 32767");
++            }
++            out->value[i] = uint32_t(int32_t(c)) & 0xffffu;
++        }
++        return true;
+     case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
+         out->ifmt = R2D_INT32;
+         for (uint32_t i = 0; i < channels; i++) {
+diff --git a/graphics/arcturus/validation/render_test.cpp b/graphics/arcturus/validation/render_test.cpp
+index 8e80c3f..7f82a08 100644
+--- a/graphics/arcturus/validation/render_test.cpp
++++ b/graphics/arcturus/validation/render_test.cpp
+@@ -2598,6 +2598,11 @@ TEST(a_clear_packs_the_colour_as_each_format_holds_it) {
+         {PixelFormat::kRGBA32Float, {1.5, -0.0, 0.0, 1.0}, 16, {0, 0, 0xc0, 0x3f, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0x3f}},
+         {PixelFormat::kR32Uint, {7.0, 0.0, 0.0, 0.0}, 4, {7, 0, 0, 0}},
+         {PixelFormat::kRGBA32Uint, {1.0, 2.0, 4294967295.0, 0.0}, 16, {1, 0, 0, 0, 2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}},
++        // 16-bit integers: one little-endian halfword per channel, through R2D_INT16
++        {PixelFormat::kR16Uint, {0x1234, 0.0, 0.0, 0.0}, 2, {0x34, 0x12}},
++        {PixelFormat::kRG16Uint, {0x1234, 0xabcd, 0.0, 0.0}, 4, {0x34, 0x12, 0xcd, 0xab}},
++        {PixelFormat::kRGBA16Uint, {1.0, 2.0, 3.0, 65535.0}, 8, {1, 0, 2, 0, 3, 0, 0xff, 0xff}},
++        {PixelFormat::kRG16Sint, {-2.0, 32767.0, 0.0, 0.0}, 4, {0xfe, 0xff, 0xff, 0x7f}},
+     };
+     for (const Case& c : cases) {
+         Rig r;

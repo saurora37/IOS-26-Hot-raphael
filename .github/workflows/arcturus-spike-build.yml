@@ -137,6 +137,8 @@ jobs:
             echo "== arcturus-$n.patch"
             git apply "$P/arcturus-$n.patch"
           done
+          echo "== arcturus-a640-rg16-clear.patch"
+          git apply "$GITHUB_WORKSPACE/src/arcturus-spike/arcturus-a640-rg16-clear.patch"
           cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_gpu_abi.h" graphics/arcturus/src/sweet_gpu_abi.h
           cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_transport.cpp" graphics/arcturus/src/iokit_transport.cpp
           python3 - <<'PY'
