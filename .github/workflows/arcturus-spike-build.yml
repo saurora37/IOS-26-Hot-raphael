@@ -188,7 +188,8 @@ jobs:
           if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"; else codesign --force --sign - "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"; fi
           file "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"
           cp "$M/out/ios/libarcturus-engine.a" "$RUNNER_TEMP/out/libarcturus-engine.a"
-          cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"`n          if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/arcturus-engine-probe"; else codesign --force --sign - "$RUNNER_TEMP/out/arcturus-engine-probe"; fi
+          cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"
+          if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/arcturus-engine-probe"; else codesign --force --sign - "$RUNNER_TEMP/out/arcturus-engine-probe"; fi
           cp "$RUNNER_TEMP/mk-mesa.log" "$RUNNER_TEMP/out/mk-mesa.log"
           ls -l "$RUNNER_TEMP/out" "$RUNNER_TEMP/out/ArcturusEngine.bundle"
 
