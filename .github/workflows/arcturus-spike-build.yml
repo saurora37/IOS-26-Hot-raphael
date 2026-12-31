@@ -1,7 +1,7 @@
 name: arcturus-spike-build
 
-# 只在评估分支手动触发：编译 HakiOS Arcturus Engine（A640 补丁）的 iOS arm64/arm64e 运行时 bundle。
-# 不接触正式镜像、不改生产 GPU 路线；成功产物为 GitHub Actions artifact，供后续 SweetAccelerator shim 离线探针使用。
+# 只在评估分支触发：编译 HakiOS Arcturus Engine（A640 补丁 + sweet_transport shim）的 iOS 运行时 bundle/probe。
+# 不接触正式镜像、不改生产 GPU 路线；成功产物为 Actions artifact，供后续实机探针使用。
 
 on:
   workflow_dispatch:
@@ -9,6 +9,7 @@ on:
     paths:
       - ".github/workflows/arcturus-spike-build.yml"
       - "docs/ARCTURUS-SPIKE.md"
+      - "src/arcturus-spike/**"
 
 permissions:
   contents: read
@@ -44,7 +45,7 @@ jobs:
           git fetch --depth 1 origin "$HOTDOGB_PIN"
           git checkout FETCH_HEAD
 
-      - name: Apply A640 Arcturus patch series
+      - name: Apply A640 Arcturus patch series and install Sweet transport shim
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/hakios"
@@ -53,7 +54,9 @@ jobs:
             echo "== arcturus-$n.patch"
             git apply "$P/arcturus-$n.patch"
           done
-          git status --short | head -30
+          cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_gpu_abi.h" graphics/arcturus/src/sweet_gpu_abi.h
+          cp "$GITHUB_WORKSPACE/src/arcturus-spike/sweet_transport.cpp" graphics/arcturus/src/iokit_transport.cpp
+          git status --short | head -40
 
       - name: Checkout iPhoneOS 16.5 SDK
         run: |
@@ -72,7 +75,7 @@ jobs:
           printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
           chmod +x "$RUNNER_TEMP/bin/nproc"
 
-      - name: Prepare xnu-deps shim and build Mesa compiler + Arcturus library
+      - name: Prepare xnu-deps shim and build Mesa compiler + Arcturus library/probe
         env:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
         run: |
@@ -94,8 +97,6 @@ jobs:
           esac
           exec xcrun "$drv" -target arm64-apple-ios16.0 -isysroot "$SDK" "${extra[@]}" "$@"
           WRAP
-          # 去掉 heredoc 缩进造成的空格
-          sed -i '' 's/^          //' "$XNUDEPS/host/bin/xnu-clang"
           chmod +x "$XNUDEPS/host/bin/xnu-clang"
           ln -sf xnu-clang "$XNUDEPS/host/bin/xnu-clang++"
           "$XNUDEPS/host/bin/xnu-clang" --version | head -2
@@ -107,8 +108,8 @@ jobs:
           make -s -C "$M" ios MESA=1 IOS_ARCH=arm64 XNUDEPS="$XNUDEPS" THEOS="$THEOS" DARWIN_SDK="$SDK" \
             IOS_CXX="xcrun clang++ -target arm64-apple-ios16.0 -arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
             -j"$(nproc)"
-          ls -l "$M/out/ios/libarcturus-engine.a"
-          file "$M/out/ios/libarcturus-engine.a"
+          ls -l "$M/out/ios/libarcturus-engine.a" "$M/out/ios/arcturus-engine-probe"
+          file "$M/out/ios/libarcturus-engine.a" "$M/out/ios/arcturus-engine-probe"
 
       - name: Link ArcturusEngine bundle
         env:
@@ -131,33 +132,33 @@ jobs:
             "$M/runtime/ArcturusEngineCA.m" "$M/runtime/ca_paths.c" "$M/out/ios/libarcturus-engine.a" \
             $MESA_LIBS -lc++
           cp "$M/runtime/ArcturusEngine.plist" "$RUNNER_TEMP/out/ArcturusEngine.bundle/Info.plist"
+
+          # Xcode ld64 输出 arm64（subtype 0）；按 hotdogb 的做法标为 arm64e。arm64 指令无 PAC 需改写。
           python3 - "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine" <<'PY'
           import struct, sys
           p = sys.argv[1]
           d = bytearray(open(p, 'rb').read())
           magic, cpu, sub = struct.unpack_from('<III', d, 0)
           print(f'macho magic={magic:#x} cpu={cpu:#x} subtype={sub:#x}')
-          # Xcode ld64 输出 arm64（subtype 0）；按 hotdogb 的做法把 CPU subtype 标为 arm64e，
-          # arm64 指令里没有 PAC 需要改写（与 env.sh + fix-dylibs.py 的无 cctools 路径一致）。
           if magic == 0xfeedfacf and cpu == 0x0100000c and sub == 0:
               struct.pack_into('<I', d, 8, 0x80000002)
               open(p, 'wb').write(d)
               print('cpu subtype -> arm64e (0x80000002)')
-          else:
-              print('left unchanged')
           PY
           ldid -S "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"
           file "$RUNNER_TEMP/out/ArcturusEngine.bundle/ArcturusEngine"
           cp "$M/out/ios/libarcturus-engine.a" "$RUNNER_TEMP/out/libarcturus-engine.a"
+          cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"
           cp "$RUNNER_TEMP/mk-mesa.log" "$RUNNER_TEMP/out/mk-mesa.log"
           ls -l "$RUNNER_TEMP/out" "$RUNNER_TEMP/out/ArcturusEngine.bundle"
 
-      - name: Upload Arcturus bundle artifact
+      - name: Upload Arcturus bundle/probe artifact
         uses: actions/upload-artifact@v4
         with:
           name: arcturus-engine-bundle
           path: |
             ${{ runner.temp }}/out/ArcturusEngine.bundle
             ${{ runner.temp }}/out/libarcturus-engine.a
+            ${{ runner.temp }}/out/arcturus-engine-probe
             ${{ runner.temp }}/out/mk-mesa.log
           if-no-files-found: error
