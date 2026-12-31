@@ -17,11 +17,16 @@ permissions:
 env:
   HAKIOS_PIN: af2c28996adea7dabcc63fe323a8170e1e8b9dd3
   HOTDOGB_PIN: 8d167a043d2fb306832676e1eb96a7ebd5cd2663
+  # A640 (SM8150 / raphael) is a6xx gen2, chip id 0x06040001. The upstream
+  # Arcturus fixtures are compiled for A635 (0x06030500, a6xx gen4); running
+  # gen4 IR3 on gen2 hangs compute/stores, so probe fixtures must be rebuilt
+  # for the phone's own chip id.
+  CHIP_ID: "0x06040001"
 
 jobs:
   build-arcturus:
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -114,7 +119,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/xnudeps
-          key: arcturus-mesa-xnudeps-af2c289-v1
+          key: arcturus-mesa-xnudeps-af2c289-v2
+          restore-keys: arcturus-mesa-xnudeps-af2c289-v1
       - name: Prepare xnu-deps shim and build Mesa compiler + Arcturus library/probe
         env:
           SDK: ${{ runner.temp }}/theos-sdks/iPhoneOS16.5.sdk
@@ -144,8 +150,14 @@ jobs:
           M="$RUNNER_TEMP/hakios/graphics/arcturus"
           "$M/tools/mk-mesa.sh" > "$RUNNER_TEMP/mk-mesa.log" 2>&1 || { tail -80 "$RUNNER_TEMP/mk-mesa.log"; exit 1; }
           tail -5 "$RUNNER_TEMP/mk-mesa.log"
+          # Host Mesa + AIR compiler: needed to regenerate the IR3 fixture headers
+          # (validation/fixtures/*_air.hpp and *.hpp) for A640 rather than A635.
+          "$M/tools/mk-mesa-host.sh" > "$RUNNER_TEMP/mk-mesa-host.log" 2>&1 || { tail -100 "$RUNNER_TEMP/mk-mesa-host.log"; exit 1; }
+          tail -5 "$RUNNER_TEMP/mk-mesa-host.log"
+          make -s -C "$M" fixtures air-fixtures CHIP_ID="$CHIP_ID" -j"$(nproc)"
+          grep -m1 'chip id' "$M/validation/fixtures/fill_id_air.hpp" || true
 
-          make -s -C "$M" ios MESA=1 IOS_ARCH=arm64 XNUDEPS="$XNUDEPS" THEOS="$THEOS" DARWIN_SDK="$SDK" \
+          make -s -C "$M" ios MESA=1 IOS_ARCH=arm64 CHIP_ID="$CHIP_ID" XNUDEPS="$XNUDEPS" THEOS="$THEOS" DARWIN_SDK="$SDK" \
             IOS_CXX="xcrun clang++ -target arm64-apple-ios16.0 -arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
             -j"$(nproc)"
           ls -l "$M/out/ios/libarcturus-engine.a" "$M/out/ios/arcturus-engine-probe"
@@ -191,6 +203,10 @@ jobs:
           cp "$M/out/ios/arcturus-engine-probe" "$RUNNER_TEMP/out/arcturus-engine-probe"
           if command -v ldid >/dev/null 2>&1; then ldid -S "$RUNNER_TEMP/out/arcturus-engine-probe"; else codesign --force --sign - "$RUNNER_TEMP/out/arcturus-engine-probe"; fi
           cp "$RUNNER_TEMP/mk-mesa.log" "$RUNNER_TEMP/out/mk-mesa.log"
+          cp "$RUNNER_TEMP/mk-mesa-host.log" "$RUNNER_TEMP/out/mk-mesa-host.log"
+          cp "$M/validation/fixtures/fill_id_air.hpp" "$RUNNER_TEMP/out/fill_id_air.hpp"
+          cp "$M/validation/fixtures/fill_id.hpp" "$RUNNER_TEMP/out/fill_id.hpp"
+          if [ -f "$M/out/host/kernels/fill_id.listing" ]; then cp "$M/out/host/kernels/fill_id.listing" "$RUNNER_TEMP/out/fill_id.listing"; fi
           ls -l "$RUNNER_TEMP/out" "$RUNNER_TEMP/out/ArcturusEngine.bundle"
 
       - name: Upload Arcturus bundle/probe artifact
@@ -202,4 +218,8 @@ jobs:
             ${{ runner.temp }}/out/libarcturus-engine.a
             ${{ runner.temp }}/out/arcturus-engine-probe
             ${{ runner.temp }}/out/mk-mesa.log
+            ${{ runner.temp }}/out/mk-mesa-host.log
+            ${{ runner.temp }}/out/fill_id_air.hpp
+            ${{ runner.temp }}/out/fill_id.hpp
+            ${{ runner.temp }}/out/fill_id.listing
           if-no-files-found: error
