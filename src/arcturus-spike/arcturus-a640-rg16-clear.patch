@@ -1,5 +1,5 @@
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..67569c3 100644
+index b8abeaf..ee7ff84 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -108,8 +108,7 @@ index b8abeaf..67569c3 100644
  static id
 -hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
 +hm_desc_prop(id desc, const char *selector)
- {
--	id f = hm_orig_fn_constants(self, sel, name, values, error);
++{
 +	SEL sel = sel_getUid(selector);
 +
 +	if (desc != nil && [desc respondsToSelector:sel]) {
@@ -249,7 +248,8 @@ index b8abeaf..67569c3 100644
 +static id
 +hm_fn_constants_common(id (*orig)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **), const char *which,
 +	id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
-+{
+ {
+-	id f = hm_orig_fn_constants(self, sel, name, values, error);
 +	static int said;
 +	id f = orig(self, sel, name, values, error);
  	NSString *other = hm_stand_in(name, f != nil);
@@ -446,7 +446,120 @@ index b8abeaf..67569c3 100644
  	for (uint32_t e = 0; e < n && count < max && HM_FITS(vec + 4 + 4 * e, 4); e++) {
  		uint64_t et = follow(vec + 4 + 4 * e), fi, ft, fv;
  		uint16_t index = 0;
-@@ -4043,49 +4363,296 @@ hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
+@@ -4032,60 +4352,414 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
+ #undef HM_FITS
+ }
+ 
++static id hm_fc_ivar(id object, const char *name);
++
++static uint64_t
++hm_fc_uint_ivar(id object, const char *name)
++{
++	for (Class k = object != nil ? object_getClass(object) : Nil; k != Nil && k != [NSObject class]; k = class_getSuperclass(k)) {
++		Ivar iv = class_getInstanceVariable(k, name);
++
++		if (iv != NULL) {
++			const char *te = ivar_getTypeEncoding(iv);
++			const uint8_t *p = (const uint8_t *)object + ivar_getOffset(iv);
++
++			if (te != NULL && (te[0] == 'c' || te[0] == 'B' || te[0] == 'C')) {
++				uint8_t v = 0;
++				memcpy(&v, p, sizeof(v));
++				return v;
++			}
++			if (te != NULL && (te[0] == 's' || te[0] == 'S')) {
++				uint16_t v = 0;
++				memcpy(&v, p, sizeof(v));
++				return v;
++			}
++			if (te != NULL && (te[0] == 'i' || te[0] == 'I')) {
++				uint32_t v = 0;
++				memcpy(&v, p, sizeof(v));
++				return v;
++			}
++			if (te != NULL && (te[0] == 'q' || te[0] == 'Q' || te[0] == 'l' || te[0] == 'L' || te[0] == 'A')) {
++				uint64_t v = 0;
++				memcpy(&v, p, sizeof(v));
++				return v;
++			}
++		}
++	}
++	return 0;
++}
++
++/* MTLFunctionConstantValuesInternal's own list of what the caller set: each
++ * MTLIndexedConstantValue carries _index, _dataType and _data (NSData of the
++ * value's bytes). This is Metal's parsed view of the caller's values, so it
++ * does not depend on our reading of the AIRC serialization. */
++static unsigned
++hm_fc_values_constants(id values, arcturus_engine_constant *out, unsigned max, int *type_out)
++{
++	SEL arrSel = sel_getUid("newIndexedConstantArray");
++	id arr;
++	unsigned n = 0;
++
++	if (type_out != NULL) *type_out = -1;
++	if (values == nil || ![values respondsToSelector:arrSel]) {
++		return 0;
++	}
++	arr = ((id(*)(id, SEL))objc_msgSend)(values, arrSel);
++	if (arr == nil || ![arr respondsToSelector:@selector(count)]) {
++		return 0;
++	}
++	for (id item in arr) {
++		id data;
++		unsigned bytes;
++
++		if (n >= max) {
++			break;
++		}
++		data = hm_fc_ivar(item, "_data");
++		if (data == nil || ![data respondsToSelector:@selector(bytes)] || ![data respondsToSelector:@selector(length)]) {
++			continue;
++		}
++		bytes = (unsigned)[data length];
++		if (bytes == 0 || bytes > 32) {
++			continue;
++		}
++		out[n].index = (unsigned)hm_fc_uint_ivar(item, "_index");
++		hm_constant_bits(&out[n], [data bytes], bytes);
++		if (type_out != NULL && n == 0) *type_out = (int)hm_fc_uint_ivar(item, "_dataType");
++		n++;
++	}
++	return n;
++}
++
+ static unsigned
+ hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
+ {
+ 	SEL scriptSel = sel_getUid("specializationAirScript");
+-
++	id assoc = objc_getAssociatedObject(function, &hm_function_values_key);
++
++	if (assoc != nil) {
++		int vtype = -1;
++		unsigned vn = hm_fc_values_constants(assoc, out, max, &vtype);
++		static int vsaid;
++
++		if (vn != 0) {
++			if (vsaid < 8) {
++				NSMutableString *list = [NSMutableString string];
++				for (unsigned i = 0; i < vn; i++) {
++					[list appendFormat:@" %u=%llx/%llx/%llx/%llx", out[i].index,
++						(unsigned long long)out[i].bits, (unsigned long long)out[i].more[0],
++						(unsigned long long)out[i].more[1], (unsigned long long)out[i].more[2]];
++				}
++				vsaid++;
++				hm_print("function constants: values object of %s gives %u (type %d):%s\n",
++					function != nil && [function respondsToSelector:@selector(name)] ? [[function name] UTF8String] : "(noname)",
++					vn, vtype, [list UTF8String]);
++			}
++			return vn;
++		}
++	}
+ 	if (function != nil && [function respondsToSelector:scriptSel]) {
+ 		dispatch_data_t script = ((dispatch_data_t(*)(id, SEL))objc_msgSend)(function, scriptSel);
+ 
  		if (script != nil) {
  			const void *bytes = NULL;
  			size_t size = 0;
@@ -493,6 +606,12 @@ index b8abeaf..67569c3 100644
 +					if (!fp) scsaid++;
 +					hm_print("function constants: the script's values of %s:%s\n", [[function name] UTF8String],
 +						[list UTF8String]);
++				}
++				if (scsaid <= 2 && n != 0) {
++					hm_print("function constants: the script's full words of %s: %u=%llx/%llx/%llx/%llx\n",
++						[[function name] UTF8String], out[0].index,
++						(unsigned long long)out[0].bits, (unsigned long long)out[0].more[0],
++						(unsigned long long)out[0].more[1], (unsigned long long)out[0].more[2]);
 +				}
 +			}
  			return n;
@@ -765,7 +884,7 @@ index b8abeaf..67569c3 100644
  }
  
  - (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
-@@ -5844,6 +6411,8 @@ HM_REFUSES_OUT_LOUD
+@@ -5844,6 +6518,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -774,7 +893,7 @@ index b8abeaf..67569c3 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +6425,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +6532,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -782,7 +901,7 @@ index b8abeaf..67569c3 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +6447,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +6554,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -800,7 +919,7 @@ index b8abeaf..67569c3 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +6538,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +6645,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -808,7 +927,7 @@ index b8abeaf..67569c3 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6633,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6740,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -819,7 +938,7 @@ index b8abeaf..67569c3 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6821,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +6928,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
@@ -928,10 +1047,27 @@ index 96bbffe..7842005 100644
          {0x4c303066u, 4},   // 'L00f': one float
          {0x32433068u, 4},   // '2C0h': two halves
 diff --git a/graphics/arcturus/tools/mesa/air/air_to_nir.c b/graphics/arcturus/tools/mesa/air/air_to_nir.c
-index 0bcd053..1774173 100644
+index 0bcd053..d5c313d 100644
 --- a/graphics/arcturus/tools/mesa/air/air_to_nir.c
 +++ b/graphics/arcturus/tools/mesa/air/air_to_nir.c
-@@ -1690,17 +1690,37 @@ air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
+@@ -1017,6 +1017,16 @@ air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type,
+             v = &c->options->constants[i];
+       if (!v)
+          return air_error(c, "interface: function constant %u has no value", ptr.binding), NULL;
++      {
++         static unsigned fcsaid;
++         if (fcsaid < 16 && ptr.binding == 0) {
++            fcsaid++;
++            fprintf(stderr, "AIRFC load: index %u comps %u bits %u supplied %d words %llx/%llx/%llx/%llx\n",
++                    ptr.binding, comps, bits, (int)v->supplied,
++                    (unsigned long long)v->bits, (unsigned long long)v->more[0],
++                    (unsigned long long)v->more[1], (unsigned long long)v->more[2]);
++         }
++      }
+       /* READ, AND NOBODY SUPPLIED IT. air_module_function_constants registers
+        * every constant a module DECLARES, with bits = 0 and supplied = false
+        * (nir_air.h), so a load here answers zero whether or not a pipeline ever
+@@ -1690,17 +1700,37 @@ air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
     const struct air_named_md *n = named_md(m, "air.function_constants");
     unsigned num = 0;
     if (n && n->num_ops) {
