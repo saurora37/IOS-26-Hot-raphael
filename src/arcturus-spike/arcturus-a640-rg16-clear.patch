@@ -188,7 +188,7 @@ index 06e0d30..61f87b3 100644
      } else {
          for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
 diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
-index e5b219b..94ba50c 100644
+index e5b219b..babf3cd 100644
 --- a/graphics/arcturus/src/render.cpp
 +++ b/graphics/arcturus/src/render.cpp
 @@ -532,7 +532,7 @@ struct ClearWords {
@@ -229,6 +229,18 @@ index e5b219b..94ba50c 100644
      case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
          out->ifmt = R2D_INT32;
          for (uint32_t i = 0; i < channels; i++) {
+@@ -3885,6 +3907,11 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+             }
+         }
+     }
++    // A dead attachment has no bin (plan.unplanned, base 0): its Clear must not run in the tiles. A tile Clear
++    // at base 0 fills from GMEM's origin with the attachment's own format over the bins the planned ones sized --
++    // past the 1 MiB window when the dead one is wider than they are, which the SMMU takes as a translation fault
++    // (S9: far 0x204200 / 0x236200, just above the window's end). Its writes were dropped; so is its Clear.
++    if (gmem) gmemClears_ &= ~uint32_t(plan.dead);
+     Piece passTable;
+     pm4::Stream head, headSys;
+     bool seedQuick = false;
 diff --git a/graphics/arcturus/src/texture.cpp b/graphics/arcturus/src/texture.cpp
 index 96bbffe..7842005 100644
 --- a/graphics/arcturus/src/texture.cpp
