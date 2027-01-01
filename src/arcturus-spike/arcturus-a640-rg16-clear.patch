@@ -1,5 +1,5 @@
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..ee7ff84 100644
+index b8abeaf..40d3e62 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -67,7 +67,7 @@ index b8abeaf..ee7ff84 100644
  
  static NSString *
  hm_stand_in(NSString *name, BOOL found)
-@@ -2820,36 +2866,274 @@ hm_stand_in(NSString *name, BOOL found)
+@@ -2820,36 +2866,291 @@ hm_stand_in(NSString *name, BOOL found)
  static id
  hm_fn_name(id self, SEL sel, NSString *name)
  {
@@ -300,36 +300,53 @@ index b8abeaf..ee7ff84 100644
  	return f;
  }
  
++/* (hakios S19) The completion block must outlive this hook. The library hands the
++ * handler to the compiler scheduler without copying it again, so [wrapped release]
++ * freed it while the compiler still held it: iconservicesagent then died at
++ * pc 0 in Metal.framework -[_MTLFunctionInternal newSpecializedFunctionWithDescriptor:
++ * ...completionHandler:]_block_invoke + 644 when creating path_exterior_vertex,
++ * before drawing a single icon (S15/S16 logs: CRASH iconservicesagen pc 0 lr
++ * 0x1a345e8e8 / 0x1a177e8e8, the block's invoke slot already zero). Keep the
++ * wrapper and what it prints for the life of the process; function creation is
++ * rare (tens per process), so the leak is bounded. The original block is copied
++ * as well so a stack block the caller passed cannot go stale before the callback. */
 +static void
 +hm_fn_desc_comp(id self, SEL sel, id desc, id block)
 +{
 +	id values = hm_desc_prop(desc, "constantValues");
 +	NSString *name = hm_desc_prop(desc, "name");
++	id keptBlock = block != nil ? [block copy] : nil;
++	id keptValues = [values retain];
++	id keptDesc = [desc retain];
++	NSString *keptName = [name retain];
 +	id wrapped = nil;
 +
-+	if (block != nil) {
++	if (keptBlock != nil) {
 +		wrapped = [^(id f, NSError *err) {
-+			hm_note_created(f, values, desc, name, "descriptor-completion");
-+			((void (^)(id, NSError *))block)(f, err);
++			hm_note_created(f, keptValues, keptDesc, keptName, "descriptor-completion");
++			((void (^)(id, NSError *))keptBlock)(f, err);
 +		} copy];
 +	}
 +	hm_orig_fn_desc_comp(self, sel, desc, wrapped != nil ? wrapped : block);
-+	[wrapped release];
++	/* wrapped/keptBlock/keptValues/keptDesc/keptName stay alive on purpose: see above. */
 +}
 +
 +static void
 +hm_fn_name_comp(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, id block)
 +{
++	id keptBlock = block != nil ? [block copy] : nil;
++	MTLFunctionConstantValues *keptValues = [values retain];
++	NSString *keptName = [name retain];
 +	id wrapped = nil;
 +
-+	if (block != nil) {
++	if (keptBlock != nil) {
 +		wrapped = [^(id f, NSError *err) {
-+			hm_note_created(f, values, nil, name, "name-completion");
-+			((void (^)(id, NSError *))block)(f, err);
++			hm_note_created(f, keptValues, nil, keptName, "name-completion");
++			((void (^)(id, NSError *))keptBlock)(f, err);
 +		} copy];
 +	}
 +	hm_orig_fn_name_comp(self, sel, name, values, wrapped != nil ? wrapped : block);
-+	[wrapped release];
++	/* kept alive as hm_fn_desc_comp's are: the scheduler does not copy the handler again. */
 +}
 +
 +static Method
@@ -352,7 +369,7 @@ index b8abeaf..ee7ff84 100644
  static void
  hm_library_stand_ins(void)
  {
-@@ -2857,12 +3141,39 @@ hm_library_stand_ins(void)
+@@ -2857,12 +3158,39 @@ hm_library_stand_ins(void)
  
  	dispatch_once(&once, ^{
  		Class library = NSClassFromString(@"_MTLLibrary");
@@ -394,7 +411,7 @@ index b8abeaf..ee7ff84 100644
  	});
  }
  
-@@ -3881,11 +4192,18 @@ hm_print_callers(const char *what)
+@@ -3881,21 +4209,54 @@ hm_print_callers(const char *what)
  	if (arcturus_engine_format_block((unsigned)[descriptor pixelFormat], &bw, &bh, &bytesPer) && (bw > 1 || bh > 1 || [descriptor mipmapLevelCount] > 1)) {
  		const NSUInteger levels = MAX([descriptor mipmapLevelCount], (NSUInteger)1);
  		NSUInteger offset, row, rows;
@@ -415,7 +432,35 @@ index b8abeaf..ee7ff84 100644
  			[texture release];
  			return nil;
  		}
-@@ -3895,7 +4213,7 @@ hm_print_callers(const char *what)
++		{
++			/* (hakios S19) What the icon path stages here: format, block size, the
++			 * length it claimed against the tight layout, and the first block's bytes.
++			 * A compressed texture copied cleanly but sampled as flat would point at
++			 * the format/upload rather than at the draw. */
++			static int ncsaid;
++
++			if (ncsaid < 32) {
++				const uint8_t *bp = (const uint8_t *)bytes;
++				char hx[33] = "";
++				unsigned show = (unsigned)MIN(length, (NSUInteger)16);
++
++				ncsaid++;
++				for (unsigned hi = 0; hi < show; hi++) {
++					static const char hexd[] = "0123456789abcdef";
++
++					hx[2 * hi] = hexd[bp[hi] >> 4];
++					hx[2 * hi + 1] = hexd[bp[hi] & 15];
++				}
++				hx[2 * show] = 0;
++				hm_print("no-copy texture %s: %lux%lu fmt %lu block %ux%u bytes %u levels %lu given %lu layout %lu first16 %s\n",
++					(bw > 1 || bh > 1) ? "compressed" : "mipmapped", (unsigned long)width, (unsigned long)height,
++					(unsigned long)[descriptor pixelFormat], bw, bh, bytesPer, (unsigned long)levels,
++					(unsigned long)given, (unsigned long)offset, hx);
++			}
++		}
+ 		for (NSUInteger l = 0; l < levels; l++) {
+ 			hm_tight_level(width, height, levels, bw, bh, bytesPer, l, &offset, &row, &rows);
+ 			[(id<MTLTexture>)texture replaceRegion:MTLRegionMake2D(0, 0, MAX(width >> l, (NSUInteger)1), MAX(height >> l, (NSUInteger)1))
  						   mipmapLevel:l withBytes:(const uint8_t *)bytes + offset bytesPerRow:row];
  		}
  		if (deallocator != nil) {
@@ -424,7 +469,7 @@ index b8abeaf..ee7ff84 100644
  		}
  		return texture;
  	}
-@@ -3972,11 +4290,12 @@ static void hm_note_constants(const void *program, NSString *constants);
+@@ -3972,11 +4333,12 @@ static void hm_note_constants(const void *program, NSString *constants);
  static BOOL hm_tracing(void);
  
  static unsigned
@@ -438,7 +483,7 @@ index b8abeaf..ee7ff84 100644
  	if (size < 8 || memcmp(b + 4, "AIRC", 4) != 0) {
  		return 0;
  	}
-@@ -4011,6 +4330,7 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
+@@ -4011,6 +4373,7 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
  		return 0;
  	}
  	memcpy(&n, b + vec, 4);
@@ -446,7 +491,7 @@ index b8abeaf..ee7ff84 100644
  	for (uint32_t e = 0; e < n && count < max && HM_FITS(vec + 4 + 4 * e, 4); e++) {
  		uint64_t et = follow(vec + 4 + 4 * e), fi, ft, fv;
  		uint16_t index = 0;
-@@ -4032,60 +4352,414 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
+@@ -4032,60 +4395,445 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
  #undef HM_FITS
  }
  
@@ -529,12 +574,30 @@ index b8abeaf..ee7ff84 100644
 +	return n;
 +}
 +
++/* (hakios S19) The icon/widget shaders whose constants decide whether a glyph
++ * layer is read at all: print their values in full in every process, not only
++ * in the first eight script specialisations (S18's SpringBoard had already used
++ * the eight lines by the time fa16dhmha4 was compiled, so its vector was never
++ * shown). A 128-bit UInt4 has bits == 0 and all of its state in more[0..2], so
++ * the old single-word "0=0" printout could not tell the right value from zero. */
++static BOOL
++hm_name_watched(NSString *name)
++{
++	const char *s = name != nil ? [name UTF8String] : NULL;
++
++	if (s == NULL) return NO;
++	return strncmp(s, "fa16", 4) == 0 || strncmp(s, "fa17", 4) == 0 ||
++	       strstr(s, "path_exterior") != NULL || strstr(s, "custom_effect") != NULL || strstr(s, "uber_fragment") != NULL;
++}
++
  static unsigned
  hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
  {
  	SEL scriptSel = sel_getUid("specializationAirScript");
 -
 +	id assoc = objc_getAssociatedObject(function, &hm_function_values_key);
++	NSString *fname = function != nil && [function respondsToSelector:@selector(name)] ? [function name] : nil;
++	BOOL watched = hm_name_watched(fname);
 +
 +	if (assoc != nil) {
 +		int vtype = -1;
@@ -542,7 +605,7 @@ index b8abeaf..ee7ff84 100644
 +		static int vsaid;
 +
 +		if (vn != 0) {
-+			if (vsaid < 8) {
++			if (vsaid < 8 || watched) {
 +				NSMutableString *list = [NSMutableString string];
 +				for (unsigned i = 0; i < vn; i++) {
 +					[list appendFormat:@" %u=%llx/%llx/%llx/%llx", out[i].index,
@@ -576,6 +639,15 @@ index b8abeaf..ee7ff84 100644
 -				[[function name] UTF8String], size, n);
 +			HM_ONCE("function constants: %s was specialised by a script of %zu bytes, %u entries, giving %u values (the first such function)\n",
 +				[[function name] UTF8String], size, total, n);
++			if (watched) {
++				for (unsigned wi = 0; wi < n && wi < 8; wi++) {
++					hm_print("function constants: WATCH script of %s: %u=%llx/%llx/%llx/%llx (%zu bytes, %u entries)\n",
++						[[function name] UTF8String], scriptvals[wi].index,
++						(unsigned long long)scriptvals[wi].bits, (unsigned long long)scriptvals[wi].more[0],
++						(unsigned long long)scriptvals[wi].more[1], (unsigned long long)scriptvals[wi].more[2],
++						size, total);
++				}
++			}
 +			/* The scalar type table drops entries it has no size for (a struct's 163 bytes, a
 +			 * visible function table, the 49..53 expression types), so the script's values fall
 +			 * short of what the function declares and the compiler folds what it was not told
@@ -585,6 +657,10 @@ index b8abeaf..ee7ff84 100644
 +			 * declared base values instead, which keep the whole function unbroken. A complete
 +			 * script still wins. (hotdogb arcturus-fc-fallback.patch, 2027-01-01) */
 +			d = hm_function_constants_declared(function, out, max);
++			if (watched) {
++				hm_print("function constants: WATCH %s declared %u, script %u: %s\n", [[function name] UTF8String], d, n,
++					(n < d) ? "declared base values instead" : (d != 0 ? "script (complete)" : "script (no dictionary)"));
++			}
 +			if (n < d) {
 +				HM_ONCE("function constants: %s's script gave %u of %u declared values: the base values instead\n",
 +					[[function name] UTF8String], n, d);
@@ -884,7 +960,7 @@ index b8abeaf..ee7ff84 100644
  }
  
  - (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
-@@ -5844,6 +6518,8 @@ HM_REFUSES_OUT_LOUD
+@@ -5844,6 +6592,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -893,7 +969,7 @@ index b8abeaf..ee7ff84 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +6532,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +6606,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -901,7 +977,7 @@ index b8abeaf..ee7ff84 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +6554,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +6628,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -919,7 +995,7 @@ index b8abeaf..ee7ff84 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +6645,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +6719,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -927,7 +1003,7 @@ index b8abeaf..ee7ff84 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6740,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6814,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -938,7 +1014,7 @@ index b8abeaf..ee7ff84 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6928,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +7002,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
@@ -980,10 +1056,79 @@ index 06e0d30..61f87b3 100644
      } else {
          for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
 diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
-index e5b219b..babf3cd 100644
+index e5b219b..77cdd93 100644
 --- a/graphics/arcturus/src/render.cpp
 +++ b/graphics/arcturus/src/render.cpp
-@@ -532,7 +532,7 @@ struct ClearWords {
+@@ -10,7 +10,9 @@
+ #include <mutex>
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
+ #include <cstring>
++#include <unistd.h>
+ #include <initializer_list>
+ #include <tuple>
+ 
+@@ -28,6 +30,58 @@ using namespace a6xx;
+ 
+ std::string n(uint64_t v) { return std::to_string(v); }
+ 
++// (hakios S19) The pieces of a RenderBox/IconRendering draw worth seeing if the icon
++// layers still come out as flat colour after the completion-block crash is fixed:
++// the program, whether the pass is in GMEM, each colour attachment's format and
++// load/store action, and every fragment texture slot's size and format. Printed
++// for the first draws of each process only (a home-screen pass has hundreds).
++bool iconDebugProgram(const char* name) {
++    if (name == nullptr) return false;
++    return std::strncmp(name, "fa16", 4) == 0 || std::strncmp(name, "fa17", 4) == 0 ||
++           std::strstr(name, "path_exterior") != nullptr || std::strstr(name, "custom_effect") != nullptr ||
++           std::strstr(name, "uber_fragment") != nullptr || std::strstr(name, "ffgea") != nullptr;
++}
++
++void iconDebugDraw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& fsb, bool gmem) {
++    static int said;
++    if (said >= 96 || !iconDebugProgram(program.name)) return;
++    int me = said++;
++    const int pid = (int)getpid();
++    std::fprintf(stderr, "ARCTURUS ICON pid=%d draw #%d %s gmem=%d verts=%u inst=%u fbRead=%d blend=%d mask=0x%x\n",
++                 pid, me, program.name, gmem ? 1 : 0, d.vertexCount, d.instanceCount,
++                 (int)program.fs.fbRead, program.blend.enabled ? 1 : 0, program.blend.writeMask);
++    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
++        const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
++        if (t == nullptr) continue;
++        const LoadAction la = i == 0 ? pass.load : pass.more[i - 1].load;
++        const StoreAction sa = i == 0 ? pass.store : pass.more[i - 1].store;
++        const ColorBlend& b = i == 0 ? program.blend : program.moreBlend[i - 1];
++        std::fprintf(stderr, "ARCTURUS ICON pid=%d draw #%d   color%u %ux%u %s load=%u store=%u blend=%d mask=0x%x\n",
++                     pid, me, i, t->width(), t->height(), t->info().name, (unsigned)la, (unsigned)sa,
++                     b.enabled ? 1 : 0, b.writeMask);
++    }
++    if (pass.depth != nullptr || pass.stencil != nullptr) {
++        std::fprintf(stderr, "ARCTURUS ICON pid=%d draw #%d   depth=%s stencil=%s\n", pid, me,
++                     pass.depth != nullptr ? pass.depth->info().name : "-",
++                     pass.stencil != nullptr ? pass.stencil->info().name : "-");
++    }
++    const uint32_t texSlots = std::min(program.fs.k.numTextureSlots, (uint32_t)kMaxDrawTextureSlots);
++    for (uint32_t i = 0; i < texSlots; i++) {
++        const KernelTexture& kt = program.fs.k.textures[i];
++        const Texture* t = i < fsb.textures.size() ? fsb.textures[i] : nullptr;
++        const bool used = t != nullptr || kt.kind != kTexNone || kt.fbTarget != 0;
++        if (!used) continue;
++        if (t != nullptr) {
++            std::fprintf(stderr, "ARCTURUS ICON pid=%d draw #%d   tex%u %ux%u %s levels=%u kind=%u fb=%u null=%u\n",
++                         pid, me, i, t->width(), t->height(), t->info().name, t->levels(),
++                         (unsigned)kt.kind, (unsigned)kt.fbTarget, (unsigned)((fsb.nullMask >> i) & 1u));
++        } else {
++            std::fprintf(stderr, "ARCTURUS ICON pid=%d draw #%d   tex%u none kind=%u fb=%u numSlots=%u\n",
++                         pid, me, i, (unsigned)kt.kind, (unsigned)kt.fbTarget, program.fs.k.numTextureSlots);
++        }
++    }
++}
++
+ // what the RB, SP_FS_MRT and the 2D engine's destination are given: the colour column of fd6_format_table.c, which
+ // differs from the TP's FMT for RGB10A2 (10_10_10_2_UNORM_DEST)
+ a6xx_format colorFmt(const FormatInfo& f) { return f.rbFmt != FMT6_NONE ? f.rbFmt : f.fmt6; }
+@@ -532,7 +586,7 @@ struct ClearWords {
  uint32_t channelsOf(const FormatInfo& f) {
      switch (f.fmt6) {
      case FMT6_8_UNORM: case FMT6_16_FLOAT: case FMT6_32_UINT: case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_UINT: case FMT6_16_SINT: return 1;
@@ -992,7 +1137,7 @@ index e5b219b..babf3cd 100644
      case FMT6_5_6_5_UNORM: case FMT6_11_11_10_FLOAT: return 3;
      default: return 4;
      }
-@@ -570,6 +570,28 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
+@@ -570,6 +624,28 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
          out->ifmt = R2D_FLOAT32;
          for (uint32_t i = 0; i < channels; i++) out->value[i] = fui(float(colour[i]));
          return true;
@@ -1021,7 +1166,7 @@ index e5b219b..babf3cd 100644
      case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
          out->ifmt = R2D_INT32;
          for (uint32_t i = 0; i < channels; i++) {
-@@ -3885,6 +3907,11 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+@@ -3885,6 +3961,12 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
              }
          }
      }
@@ -1030,6 +1175,7 @@ index e5b219b..babf3cd 100644
 +    // past the 1 MiB window when the dead one is wider than they are, which the SMMU takes as a translation fault
 +    // (S9: far 0x204200 / 0x236200, just above the window's end). Its writes were dropped; so is its Clear.
 +    if (gmem) gmemClears_ &= ~uint32_t(plan.dead);
++    render::iconDebugDraw(program, pass, d, *fsb, gmem);
      Piece passTable;
      pm4::Stream head, headSys;
      bool seedQuick = false;
