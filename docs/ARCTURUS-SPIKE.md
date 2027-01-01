@@ -345,3 +345,31 @@
 - `SWEET GPU: present` 3600 帧；`SWEET FB: 5s` 最高 **53.6 fps**（140.116s）；`SWEET GPU: 5s` 32 窗口 **missed 0**、最高 GPU busy **49%**；触控 events 11167 errors 0；WDT 318.301s 回落 fastboot，watcher 12:19:11 自动 boot TWRP 拉日志。
 - 本轮未出现 `over 0 bytes is read as its layout`、`base values instead`、`fa16dhipa4` 日志；iconservicesagent 首次 function constants 为 `fa16dhmha4`（136 B script giving 1 values），fc-fallback 分支未命中。S7b 82 次 compressed texture refused 已消失。
 - `SWEET SHOT` 128.751s 字符画显示 4×6 图标网格且各图标图案有差异（S7b 两张快照均为全亮无图标网格）；判断桌面图标图案已绘出，发淡/液态玻璃最终视觉需实屏确认。设备现处 TWRP，正式路线未动。
+
+## 14. S10/S11：S9 SMMU fault 根因（dead 附件 Clear 越界 GMEM）与修复验证（2027-01-01）
+
+### 14.1 根因
+
+- S9 两次 GPU SMMU CB1 translation fault + fence hang（`far 0x204200 / 0x236200`，均在 GMEM 1 MiB 窗口上界 `0x200000` 之上）由代码审计定位为 GMEM tile pass 越界写：
+  - `CommandBuffer::draw` 在 GMEM tuning 下把 “dead” 颜色附件（i≥1、`store DontCare`、无 resolve、从未被读或 fetch）从 `likely` 中剔除（`GmemPlan::dead`），`gmemPlan` 将其标为 unplanned、`base[i]=0`；
+  - 但 `gmemClears_` 仍保留该附件的 `LoadAction::kClear` 位，`open_->clears` 原样传给 `encodeGmem`；tile 内 Clear 以 `RB_BLIT_BASE_GMEM=plan.base[i]=0`、该附件自身格式及 `binW×binH`（由 planned 附件大小决定）填充；
+  - dead 附件为 8bpp 而 planned 附件仅 4bpp 时，最多从 `0x100000` 写到 `0x100000+0x1F0000=0x2F0000`，越过 `0x200000` 后被 SMMU 当系统地址翻译产生 fault（正好略高于上界）；即使未越界也会从 GMEM 原点覆盖 attachment 0 的 bin。
+- 修复（`src/render.cpp`，plan 选定后）：`if (gmem) gmemClears_ &= ~uint32_t(plan.dead);` —— dead 附件的写已被丢弃，其 Clear 一并跳过。
+
+### 14.2 补丁与 CI
+
+- rg16work 累计补丁 `src/arcturus-spike/arcturus-a640-rg16-clear.patch` 更新为 5 文件 111 insertions/10 deletions，15,401 B sha256 `22de4f5654126035c267f096108bc195c2355a1a1cddf9a861f2fa905fa30bea`；commit `0dedcbf9fa2bd875189ea4fe17ccb4a4606f658d`。
+- CI run `53123917751` SUCCESS（build-fixtures + build-arcturus）；artifact `arcturus-engine-bundle` ID `18395503041`（zip 4,733,620 B sha256 `5ab279a500ea2ec3580bc3c40be1b34ff1a4f3d410d229388027e04711805ca4`），`ArcturusEngine` 9,267,424 B md5 `d291bea48c5e0af56da8a4f06eeced3b` sha256 `e57b629021807c9db29089736fef543450473487ca9a3f8d8c5ce6be94c95faa`。
+
+### 14.3 诊断镜像
+
+- **S11（dead-clear 修复，已刷入验证）**：`shim-445-arcturus-s11-deadfix-auto300.img` 85,282,816 B md5 `6bb4addefa965c92b9dbaa7c9ff54ef6` sha256 `04b5d6d8c4cb077e58b4c21627606927d953dce2c22c08716f123406949d2be2`；基于 S9 仅替换 `ArcturusEngine.bundle` 3 个成员，cmdline 保持 S9（`arcturus=1 metal_spec_defer=0 flamereboot=300`、未加 `metal_gmem=0`，GMEM 默认开启）。
+- **S10（关 GMEM A/B 对照，备用未刷）**：`shim-445-arcturus-s10-gmemoff-auto300.img` 85,282,816 B md5 `7f858d1458d6067451821f0604d97f05` sha256 `74235d91ebb9b58a9efe4092f580ce47d3eafadc2401c97abbe6fa4d736992db`；基于 S9 仅改 cmdline `metal_spec_defer=0`→`metal_gmem=0`（1018→1012/1023）。
+
+### 14.4 S11 实机结果（修复确认）
+
+- 18:37 前经 TWRP 端口 5037 dd 写入 `/dev/block/sde49` 并回读 md5 一致；18:38:25 离开 TWRP，18:44:28 回落 fastboot，watcher 自动 boot TWRP 后 18:45:25 拉取完成。日志 `logs11.txt` 3,803 行 / 333,072 B、`rings11.bin` 4,198,498 B、`fetched\s11_private_var_local_arcturus-{sb,bb}.err.log`（sb 497 行 / 67,102 B，bb 1,053 行 / 336,103 B；out/mtl2 0 B）。
+- **零 SMMU fault**：`smmu cb1`=0、`clearing smmu`=0、`v2 fence wait`=0、`recover:`=0、`soft reset + CP init`=0；S9 的 `far 0x204200 / 0x236200` 与 fence hang 在活跃段（27.269s display on → 219.388s display off）未再出现。`SWEET GPU: 5s` 21 窗口全部 `0 missed`，最高 GPU busy 29%（40.687s，494 submits，1488 ms，longest 20,740 us）；GPU pool peak backboardd 132 MB（157.873s）。
+- **本次启动段 refused=0**：sb.err 行 457–497（41 行）、bb.err 行 1034–1053（20 行）`refused` 均为 0（文件前部 82/852 条为旧启动段历史）。`arcturus-sweet: opened IOAcceleratorES v2 ... gmem=0x100000@0x100000 window=0x1100000000+0x100000000`（sb）/`0x1000000000+0x100000000`（bb）。SpringBoard/backboardd/iconservicesagent 无崩溃；CRASH 仅既有 MessagesBlastDoo 8 次。
+- **帧率/显示**：`SWEET FB: 5s` 23 窗口、总 1425 swaps；最高 33.2 fps（83.572s，166 swaps），43.562s 28.6 fps，158.571s 27.4 fps，稳态 10 fps（50 swaps/5s）；219.388s `SWEET FB: display off` 后无 swap（息屏空闲，非 GPU 停顿），318.325s `FLAME WDT: flamereboot=300 reached` 约 357s 正常回落。触摸心跳 `events=9389 errors=10`（S9 11167/errors 0，后续留意）。
+- **结论**：S11 活跃段零 SMMU fault、零 fence hang/软恢复，dead 附件 Clear 越界 GMEM 根因与修复成立，GMEM 保持开启可稳定工作；性能与 S9 不可直接对比（S11 219s 即息屏、交互少，最高 33.2 vs S9 53.6 fps）。下一步按需验证 UI/图标发淡与性能，再评估 GMEM 性能与正式路线切换。
