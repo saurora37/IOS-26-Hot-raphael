@@ -334,3 +334,10 @@
 - 由 S7 auto300 替换 overlay 内 `ArcturusEngine.bundle` 3 个成员并调整 cmdline：追加 `metal_spec_defer=0`，因原 cmdline 1016/1023 字节删掉 0 值调试 token `sweetusbframes=0`（新长度 1018/1023）；保留 `arcturus=1`、`flamereboot=300`、`hotmtl=2`、`sweetgpu=1` 等。脚本回读校验 cmdline、overlay 成员与 launchd 重定向一致。
 - `flash_arcturus_s9.py` / `pull_arcturus_s9.py` / `watch_arcturus_s9_return.py` 已准备未执行；按用户要求仅出镜像，未刷入、未重启设备，正式镜像与生产 HotMetal2+metal2vulkan+Turnip 路线未改动。
 - **下一次跑机核对**：`sb.err` 是否出现 `no-copy compressed texture over 0 bytes is read as its layout's ...`、82 次 refused 是否归零、`function constants: ... base values instead` 是否命中 `fa16dhipa4`、桌面图标图案/发淡是否恢复、液态玻璃与帧率。
+
+### 13.4 S9 实机结果（2027-01-01）
+
+- 回收 `D:\hktmp\logs9.txt`（13,102 行）、`rings9.bin`、`fetched\s9_private_var_local_arcturus-{sb,bb}.err.log`；当前启动段 `sb.err` 行 416–456、`bb.err` 行 1017–1033，**refused = 0**（S7b 为 82 次），无 SMMU fault/trigger reset/panic，无 SpringBoard/backboardd/iconservicesagent 崩溃。
+- `SWEET GPU: present` 3600 帧；`SWEET FB: 5s` 最高 **53.6 fps**（140.116s）；`SWEET GPU: 5s` 32 窗口 **missed 0**、最高 GPU busy **49%**；触控 events 11167 errors 0；WDT 318.301s 回落 fastboot，watcher 12:19:11 自动 boot TWRP 拉日志。
+- 本轮未出现 `over 0 bytes is read as its layout`、`base values instead`、`fa16dhipa4` 日志；iconservicesagent 首次 function constants 为 `fa16dhmha4`（136 B script giving 1 values），fc-fallback 分支未命中。S7b 82 次 compressed texture refused 已消失。
+- `SWEET SHOT` 128.751s 字符画显示 4×6 图标网格且各图标图案有差异（S7b 两张快照均为全亮无图标网格）；判断桌面图标图案已绘出，发淡/液态玻璃最终视觉需实屏确认。设备现处 TWRP，正式路线未动。
