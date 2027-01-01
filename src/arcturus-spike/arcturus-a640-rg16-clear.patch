@@ -927,6 +927,49 @@ index 96bbffe..7842005 100644
          {0x4c303068u, 2},   // 'L00h': one half
          {0x4c303066u, 4},   // 'L00f': one float
          {0x32433068u, 4},   // '2C0h': two halves
+diff --git a/graphics/arcturus/tools/mesa/air/air_to_nir.c b/graphics/arcturus/tools/mesa/air/air_to_nir.c
+index 0bcd053..1774173 100644
+--- a/graphics/arcturus/tools/mesa/air/air_to_nir.c
++++ b/graphics/arcturus/tools/mesa/air/air_to_nir.c
+@@ -1690,17 +1690,37 @@ air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
+    const struct air_named_md *n = named_md(m, "air.function_constants");
+    unsigned num = 0;
+    if (n && n->num_ops) {
++      static unsigned said;
+       *out = rzalloc_array(mem_ctx, struct air_constant_value, n->num_ops);
++      if (said < 120) said++;
++      if (said <= 120)
++         fprintf(stderr, "AIRFC: module %zu bytes metadata declares %u nodes:",
++                 size, n->num_ops);
+       for (unsigned i = 0; i < n->num_ops; i++) {
+          const struct air_md *node = n->ops[i];
+          for (unsigned k = 1; k < (node ? node->num_ops : 0); k++) {
+             uint64_t idx;
+             if (md_int(node, k, &idx)) {
+-               (*out)[num++].index = idx;
++               unsigned at = num++;
++               (*out)[at].index = idx;
++               if (said <= 120) {
++                  const struct air_global *g = node->num_ops && node->ops[0] &&
++                     node->ops[0]->kind == AIR_VALUE_GLOBAL ? (const struct air_global *)node->ops[0] : NULL;
++                  const struct air_constant *ic = g ? air_value_as_constant(g->init) : NULL;
++                  uint64_t v = 0;
++                  if (ic && air_const_uint(g->init, &v))
++                     fprintf(stderr, " %u=init:0x%llx", (unsigned)idx, (unsigned long long)v);
++                  else if (g && g->init)
++                     fprintf(stderr, " %u=init:kind%u", (unsigned)idx, (unsigned)g->init->kind);
++                  else
++                     fprintf(stderr, " %u=decl", (unsigned)idx);
++               }
+                break;
+             }
+          }
+       }
++      if (said <= 120)
++         fprintf(stderr, "\n");
+    }
+    ralloc_free(ctx);
+    return num;
 diff --git a/graphics/arcturus/validation/render_test.cpp b/graphics/arcturus/validation/render_test.cpp
 index 8e80c3f..7f82a08 100644
 --- a/graphics/arcturus/validation/render_test.cpp
