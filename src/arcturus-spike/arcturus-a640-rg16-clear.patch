@@ -1,5 +1,5 @@
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..6e90fbd 100644
+index b8abeaf..43e3fba 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -47,7 +47,52 @@ index b8abeaf..6e90fbd 100644
  		}
  		return texture;
  	}
-@@ -5844,6 +5854,8 @@ HM_REFUSES_OUT_LOUD
+@@ -4043,12 +4053,42 @@ hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
+ 		if (script != nil) {
+ 			const void *bytes = NULL;
+ 			size_t size = 0;
+-			dispatch_data_t map = dispatch_data_create_map(script, &bytes, &size);
+-			unsigned n = hm_script_constants(bytes, size, out, max);
++			arcturus_engine_constant scriptvals[64];
++			dispatch_data_t map;
++			unsigned n, d;
+ 
++			map = dispatch_data_create_map(script, &bytes, &size);
++			n = hm_script_constants(bytes, size, scriptvals, sizeof(scriptvals) / sizeof(scriptvals[0]));
+ 			dispatch_release(map);
+ 			HM_ONCE("function constants: %s was specialised by a script of %zu bytes giving %u values (the first such function)\n",
+ 				[[function name] UTF8String], size, n);
++			/* The scalar type table drops entries it has no size for (a struct's 163 bytes, a
++			 * visible function table, the 49..53 expression types), so the script's values fall
++			 * short of what the function declares and the compiler folds what it was not told
++			 * to zero: the layered icons' uber (fa16dhipa4) got 1 value (0=0) for 24 declared
++			 * constants and its texture reads vanished (ntex 0/7, faded icons). A script that
++			 * gives fewer values than the function declares is worse than none: use the
++			 * declared base values instead, which keep the whole function unbroken. A complete
++			 * script still wins. (hotdogb arcturus-fc-fallback.patch, 2027-01-01) */
++			d = hm_function_constants_declared(function, out, max);
++			if (n < d) {
++				HM_ONCE("function constants: %s's script gave %u of %u declared values: the base values instead\n",
++					[[function name] UTF8String], n, d);
++				return d;
++			}
++			if (n > max) {
++				n = max;
++			}
++			memcpy(out, scriptvals, n * sizeof(out[0]));
++			if (n != 0 && (hm_fps_on() || hm_tracing())) {
++				NSMutableString *list = [NSMutableString string];
++
++				for (unsigned i = 0; i < n; i++) {
++					[list appendFormat:@" %u=%llx", out[i].index, (unsigned long long)out[i].bits];
++				}
++				hm_print("function constants: the script's values of %s:%s\n", [[function name] UTF8String],
++					[list UTF8String]);
++			}
+ 			return n;
+ 		}
+ 	}
+@@ -5844,6 +5884,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -56,7 +101,7 @@ index b8abeaf..6e90fbd 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +5868,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +5898,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -64,7 +109,7 @@ index b8abeaf..6e90fbd 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +5890,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +5920,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -82,7 +127,7 @@ index b8abeaf..6e90fbd 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +5981,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +6011,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -90,7 +135,7 @@ index b8abeaf..6e90fbd 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6076,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6106,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -101,7 +146,7 @@ index b8abeaf..6e90fbd 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6264,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +6294,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
