@@ -1,5 +1,5 @@
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..43e3fba 100644
+index b8abeaf..11a6736 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -17,7 +17,28 @@ index b8abeaf..43e3fba 100644
  - (void)hakiosShadow:(IOSurfaceRef)surface;
  - (BOOL)hakiosIsShadow;
  - (BOOL)hakiosIsTurned;
-@@ -3881,11 +3884,18 @@ hm_print_callers(const char *what)
+@@ -2805,6 +2808,7 @@ static const char *const hm_stand_ins[][3] = {
+ };
+ static id (*hm_orig_fn_name)(id, SEL, NSString *);
+ static id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
++static char hm_function_values_key;
+ 
+ static NSString *
+ hm_stand_in(NSString *name, BOOL found)
+@@ -2847,6 +2851,12 @@ hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *val
+ 		if (error != NULL) *error = nil;
+ 		HM_ONCE("the library has no %s: %s stands in for it (with constants)\n", [name UTF8String], [other UTF8String]);
+ 	}
++	/* (hakios S12) keep the MTLFunctionConstantValues the caller passed: iOS 26.5.2 may
++	 * not expose the function's base values, and the caller's object is the only other
++	 * place the supplied constants survive. */
++	if (f != nil && values != nil) {
++		objc_setAssociatedObject(f, &hm_function_values_key, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++	}
+ 	return f;
+ }
+ 
+@@ -3881,11 +3891,18 @@ hm_print_callers(const char *what)
  	if (arcturus_engine_format_block((unsigned)[descriptor pixelFormat], &bw, &bh, &bytesPer) && (bw > 1 || bh > 1 || [descriptor mipmapLevelCount] > 1)) {
  		const NSUInteger levels = MAX([descriptor mipmapLevelCount], (NSUInteger)1);
  		NSUInteger offset, row, rows;
@@ -38,7 +59,7 @@ index b8abeaf..43e3fba 100644
  			[texture release];
  			return nil;
  		}
-@@ -3895,7 +3905,7 @@ hm_print_callers(const char *what)
+@@ -3895,7 +3912,7 @@ hm_print_callers(const char *what)
  						   mipmapLevel:l withBytes:(const uint8_t *)bytes + offset bytesPerRow:row];
  		}
  		if (deallocator != nil) {
@@ -47,7 +68,29 @@ index b8abeaf..43e3fba 100644
  		}
  		return texture;
  	}
-@@ -4043,12 +4053,42 @@ hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
+@@ -3972,11 +3989,12 @@ static void hm_note_constants(const void *program, NSString *constants);
+ static BOOL hm_tracing(void);
+ 
+ static unsigned
+-hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out, unsigned max)
++hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out, unsigned max, unsigned *total)
+ {
+ #define HM_FITS(o, n) ((uint64_t)(o) + (n) <= size)
+ 	uint32_t root, sub, vec, n, count = 0;
+ 
++	if (total != NULL) *total = 0;
+ 	if (size < 8 || memcmp(b + 4, "AIRC", 4) != 0) {
+ 		return 0;
+ 	}
+@@ -4011,6 +4029,7 @@ hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out
+ 		return 0;
+ 	}
+ 	memcpy(&n, b + vec, 4);
++	if (total != NULL) *total = n;
+ 	for (uint32_t e = 0; e < n && count < max && HM_FITS(vec + 4 + 4 * e, 4); e++) {
+ 		uint64_t et = follow(vec + 4 + 4 * e), fi, ft, fv;
+ 		uint16_t index = 0;
+@@ -4043,49 +4062,201 @@ hm_function_constants(id function, arcturus_engine_constant *out, unsigned max)
  		if (script != nil) {
  			const void *bytes = NULL;
  			size_t size = 0;
@@ -55,13 +98,15 @@ index b8abeaf..43e3fba 100644
 -			unsigned n = hm_script_constants(bytes, size, out, max);
 +			arcturus_engine_constant scriptvals[64];
 +			dispatch_data_t map;
-+			unsigned n, d;
++			unsigned n, d, total = 0;
  
 +			map = dispatch_data_create_map(script, &bytes, &size);
-+			n = hm_script_constants(bytes, size, scriptvals, sizeof(scriptvals) / sizeof(scriptvals[0]));
++			n = hm_script_constants(bytes, size, scriptvals, sizeof(scriptvals) / sizeof(scriptvals[0]), &total);
  			dispatch_release(map);
- 			HM_ONCE("function constants: %s was specialised by a script of %zu bytes giving %u values (the first such function)\n",
- 				[[function name] UTF8String], size, n);
+-			HM_ONCE("function constants: %s was specialised by a script of %zu bytes giving %u values (the first such function)\n",
+-				[[function name] UTF8String], size, n);
++			HM_ONCE("function constants: %s was specialised by a script of %zu bytes, %u entries, giving %u values (the first such function)\n",
++				[[function name] UTF8String], size, total, n);
 +			/* The scalar type table drops entries it has no size for (a struct's 163 bytes, a
 +			 * visible function table, the 49..53 expression types), so the script's values fall
 +			 * short of what the function declares and the compiler folds what it was not told
@@ -92,7 +137,184 @@ index b8abeaf..43e3fba 100644
  			return n;
  		}
  	}
-@@ -5844,6 +5884,8 @@ HM_REFUSES_OUT_LOUD
+ 	return hm_function_constants_declared(function, out, max);
+ }
+ 
++static void
++hm_fc_dump_class(const char *what, id object, BOOL methods)
++{
++	Class c = object != nil ? object_getClass(object) : Nil;
++
++	for (Class k = c; k != Nil && k != [NSObject class]; k = class_getSuperclass(k)) {
++		unsigned n = 0, m = 0;
++		Ivar *ivars = class_copyIvarList(k, &n);
++		char names[768] = "";
++
++		for (unsigned i = 0; i < n; i++) {
++			strlcat(names, i ? ", " : "", sizeof(names));
++			strlcat(names, ivar_getName(ivars[i]), sizeof(names));
++		}
++		free(ivars);
++		hm_print("function constants probe: %s class %s ivars: %s\n", what, class_getName(k), names);
++		if (methods) {
++			Method *ms = class_copyMethodList(k, &m);
++			char selnames[2048] = "";
++
++			for (unsigned i = 0; i < m; i++) {
++				const char *sn = sel_getName(method_getName(ms[i]));
++
++				if (strstr(sn, "onstant") || strstr(sn, "Constant") || strstr(sn, "ase") || strstr(sn, "alue") || strstr(sn, "cript")) {
++					strlcat(selnames, selnames[0] ? ", " : "", sizeof(selnames));
++					strlcat(selnames, sn, sizeof(selnames));
++				}
++			}
++			free(ms);
++			hm_print("function constants probe: %s class %s methods: %s\n", what, class_getName(k), selnames);
++		}
++	}
++}
++
++static const char *
++hm_fc_candidate_values(id function, SEL valueSel, id *out)
++{
++	const char *selectors[] = {
++		"baseFunctionConstantValues", "functionConstantValues", "baseConstantValues",
++		"defaultFunctionConstantValues", "constantValues", "_baseFunctionConstantValues",
++	};
++
++	if (function != nil && [function respondsToSelector:valueSel]) {
++		*out = function;
++		return "function";
++	}
++	for (unsigned i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
++		SEL sel = sel_getUid(selectors[i]);
++
++		if ([function respondsToSelector:sel]) {
++			id v = ((id(*)(id, SEL))objc_msgSend)(function, sel);
++
++			if (v != nil && [v respondsToSelector:valueSel]) {
++				*out = v;
++				return selectors[i];
++			}
++		}
++	}
++	{
++		id v = objc_getAssociatedObject(function, &hm_function_values_key);
++
++		if (v != nil && [v respondsToSelector:valueSel]) {
++			*out = v;
++			return "caller-values";
++		}
++	}
++	for (Class k = function != nil ? object_getClass(function) : Nil; k != Nil && k != [NSObject class]; k = class_getSuperclass(k)) {
++		unsigned n = 0;
++		Ivar *ivars = class_copyIvarList(k, &n);
++
++		for (unsigned i = 0; i < n; i++) {
++			const char *in = ivar_getName(ivars[i]);
++			const char *te = ivar_getTypeEncoding(ivars[i]);
++
++			if (in != NULL && te != NULL && te[0] == '@' &&
++			    (strstr(in, "constant") || strstr(in, "Constant") || strstr(in, "base") || strstr(in, "Base") || strstr(in, "value") || strstr(in, "Value"))) {
++				id v = object_getIvar(function, ivars[i]);
++
++				if (v != nil && [v respondsToSelector:valueSel]) {
++					free(ivars);
++					*out = v;
++					return in;
++				}
++			}
++		}
++		free(ivars);
++	}
++	*out = nil;
++	return "none";
++}
++
+ static unsigned
+ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsigned max)
+ {
+ 	SEL baseSel = sel_getUid("baseFunctionConstantValues"), valueSel = sel_getUid("constantValueWithFunctionConstant:");
+-	NSDictionary *declared;
+-	id values;
+-	unsigned n = 0;
++	NSDictionary *declared = nil;
++	id values = nil, baseRaw = nil, assoc;
++	const char *how = "none";
++	BOOL hasDict, hasBase;
+ 
+-	if (function == nil || ![function respondsToSelector:@selector(functionConstantsDictionary)] || ![function respondsToSelector:baseSel]) {
++	if (function == nil) {
+ 		return 0;
+ 	}
+-	declared = [function functionConstantsDictionary];
+-	values = ((id(*)(id, SEL))objc_msgSend)(function, baseSel);
++	hasDict = [function respondsToSelector:@selector(functionConstantsDictionary)];
++	hasBase = [function respondsToSelector:baseSel];
++	if (hasDict) {
++		declared = [function functionConstantsDictionary];
++	}
++	if (hasBase) {
++		baseRaw = ((id(*)(id, SEL))objc_msgSend)(function, baseSel);
++	}
++	assoc = objc_getAssociatedObject(function, &hm_function_values_key);
++	how = hm_fc_candidate_values(function, valueSel, &values);
++
++	{
++		static int probe_said;
++		NSString *fname = [function respondsToSelector:@selector(name)] ? [function name] : nil;
++
++		if (!probe_said && ([declared count] != 0 || (fname != nil && [fname rangeOfString:@"fa16d"].location != NSNotFound))) {
++			probe_said = 1;
++			hm_print("function constants probe: %s class %s hasDict %d entries %lu hasBase %d baseRaw %p(%s) assoc %p(%s) values %p(%s) valueSel %d\n",
++				fname != nil ? [fname UTF8String] : "(noname)", class_getName(object_getClass(function)),
++				hasDict, (unsigned long)[declared count], hasBase, baseRaw,
++				baseRaw != nil ? class_getName(object_getClass(baseRaw)) : "nil",
++				assoc, assoc != nil ? class_getName(object_getClass(assoc)) : "nil",
++				values, values != nil ? class_getName(object_getClass(values)) : "nil",
++				values != nil && [values respondsToSelector:valueSel]);
++			hm_fc_dump_class("function", function, YES);
++			hm_fc_dump_class("base-values", values != nil ? values : (baseRaw != nil ? baseRaw : assoc), YES);
++		}
++	}
+ 	if ([declared count] == 0 || values == nil || ![values respondsToSelector:valueSel]) {
+ 		return 0;
+ 	}
+-	for (NSString *name in declared) {
+-		MTLFunctionConstant *c = [declared objectForKey:name];
+-		const void *v = ((const void *(*)(id, SEL, id))objc_msgSend)(values, valueSel, c);
+-		unsigned bytes = hm_data_type_bytes([c type]);
++	{
++		unsigned n = 0;
+ 
+-		if (v == NULL || bytes == 0 || n >= max) {
+-			continue;
++		for (NSString *name in declared) {
++			MTLFunctionConstant *c = [declared objectForKey:name];
++			const void *v = ((const void *(*)(id, SEL, id))objc_msgSend)(values, valueSel, c);
++			unsigned bytes = hm_data_type_bytes([c type]);
++
++			if (v == NULL || bytes == 0 || n >= max) {
++				continue;
++			}
++			out[n].index = (unsigned)[c index];
++			hm_constant_bits(&out[n], v, bytes);
++			n++;
+ 		}
+-		out[n].index = (unsigned)[c index];
+-		hm_constant_bits(&out[n], v, bytes);
+-		n++;
++		HM_ONCE("function constants: %s declares %lu and was given %u of them via %s (the first function seen with constants)\n",
++			[[function name] UTF8String], (unsigned long)[declared count], n, how);
++		return n;
+ 	}
+-	HM_ONCE("function constants: %s declares %lu and was given %u of them (the first function seen with constants)\n",
+-		[[function name] UTF8String], (unsigned long)[declared count], n);
+-	return n;
+ }
+ 
+ - (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
+@@ -5844,6 +6015,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -101,7 +323,7 @@ index b8abeaf..43e3fba 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +5898,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +6029,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -109,7 +331,7 @@ index b8abeaf..43e3fba 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +5920,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +6051,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -127,7 +349,7 @@ index b8abeaf..43e3fba 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +6011,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +6142,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -135,7 +357,7 @@ index b8abeaf..43e3fba 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6106,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6237,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -146,7 +368,7 @@ index b8abeaf..43e3fba 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6294,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +6425,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
