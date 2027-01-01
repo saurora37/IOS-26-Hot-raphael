@@ -337,7 +337,11 @@
 
 ### 13.4 S9 实机结果（2027-01-01）
 
-- 回收 `D:\hktmp\logs9.txt`（13,102 行）、`rings9.bin`、`fetched\s9_private_var_local_arcturus-{sb,bb}.err.log`；当前启动段 `sb.err` 行 416–456、`bb.err` 行 1017–1033，**refused = 0**（S7b 为 82 次），无 SMMU fault/trigger reset/panic，无 SpringBoard/backboardd/iconservicesagent 崩溃。
+- 回收 `D:\hktmp\logs9.txt`（13,103 行 / 1,002,602 B）、`rings9.bin`（4,198,498 B）、`fetched\s9_private_var_local_arcturus-{sb,bb}.err.log`；当前启动段 `sb.err` 行 416–456、`bb.err` 行 1017–1033，**refused = 0**（S7b 为 82 次），无 panic，无 SpringBoard/backboardd/iconservicesagent 崩溃。
+- **更正（12:25 从 TWRP 5033 重新拉取最新 ring/HFS 日志后）：本轮有 2 次 GPU SMMU CB1 translation fault + fence hang + 自动软恢复**，此前“无 SMMU fault/trigger reset”的记录不准确：
+  - **134.653s**（`exec MobileSafari` 后约 0.6s）：`v2 fence wait: GPU hang or fault (fence 2555, done 2553, smmu fsr 2 far 204200 fsynr0 70002): reset`；`fault-diag: far 204200 l1[0]=108f01003 l2[1]=0 l3[4]=0 pte=0 pt_next 398`、`window 0 active 0 n 512 below 0 above 0`；`clearing smmu cb1 fault: fsr 2 far 204200 fsynr0 70002`（同次另清 `far 102cfc9180`）；随后 `zap: resume rc 0`、`recover: soft reset + CP init -> 0` 恢复。
+  - **249.034s**（Measure 启动后，`backboardd peak 519 MB of GPU pool` 后约 4.5s）：`v2 fence wait: GPU hang or fault (fence 6520, done 6517, smmu fsr 2 far 236200 fsynr0 70002): reset`；`fault-diag: far 236200 l1[0]=108f01003 l2[1]=0 l3[36]=0 pte=0 pt_next 509`、`window 0 active 0 n 479 below 0 above 0`；同样 `recover: soft reset + CP init -> 0` 恢复。
+  - 初步研判（未证实）：两次 FAR 都紧邻 GMEM aperture 上界 `0x200000` 之上（GMEM 有效 `0x100000–0x1fffff`，越出 0x4200 / 0x36200），且 fault-diag 在低 4GB 窗口无任何 active 映射；优先怀疑 GMEM 越界（bin/附件实际 footprint 超过计划的 1 MiB）或描述符基址缺失，需下一诊断镜像区分。两次均软恢复成功并继续出帧/触控到 WDT，recovery 有效但 fault 是真实 GPU 问题。
 - `SWEET GPU: present` 3600 帧；`SWEET FB: 5s` 最高 **53.6 fps**（140.116s）；`SWEET GPU: 5s` 32 窗口 **missed 0**、最高 GPU busy **49%**；触控 events 11167 errors 0；WDT 318.301s 回落 fastboot，watcher 12:19:11 自动 boot TWRP 拉日志。
 - 本轮未出现 `over 0 bytes is read as its layout`、`base values instead`、`fa16dhipa4` 日志；iconservicesagent 首次 function constants 为 `fa16dhmha4`（136 B script giving 1 values），fc-fallback 分支未命中。S7b 82 次 compressed texture refused 已消失。
 - `SWEET SHOT` 128.751s 字符画显示 4×6 图标网格且各图标图案有差异（S7b 两张快照均为全亮无图标网格）；判断桌面图标图案已绘出，发淡/液态玻璃最终视觉需实屏确认。设备现处 TWRP，正式路线未动。
