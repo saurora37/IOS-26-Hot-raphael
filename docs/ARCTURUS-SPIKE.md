@@ -312,3 +312,25 @@
 - hotdogb（一加 7T，同 SM8150-AC）：Arcturus 原生 Metal 使用 GMEM，90Hz 实测 79–86 fps；已移植 `adreno_dcvs=1`；仍在修 shader specialization/function constants、Airc 去重、图标发淡、display low-memory scanout、1080 宽 DSC 双 pipe、display vsync，剩约 11ms CPU 合成拷贝。
 - 可借鉴项：HakiosGPU ABI 兼容 shim（`GEM_NEW/INFO`→BoAlloc/BoMap、`CPU_PREP/FINI`→BoCpuMap/Unmap、`GEM_SUBMIT`→Submit、`WAIT_FENCE`→WaitFence、`HAKIOS_SURFACE`→IOSurface import）；低 4GB 整屏 BGRA 缓冲池 + `SSPP_SRC0_ADDR`/`CTL_FLUSH` + apps-SMMU CB2 identity map 直出（EA8076 是 ABL 遗留 cmd mode + autorefresh，寄存器路径需适配）；`metal_a640_retile=1`、`metal_gmem_draws=20` 等 A640 参数。
 - **下一步**：晚点跑 S8 时刷入 `shim-445-arcturus-s8-auto300.img` 并挂只读 watcher；手动重启进 iOS 后亮屏交互，核对 S8 `sb.err` 是否出现 `a no-copy compressed texture over 0 bytes is read as its layout's ...`、82 次 refused 是否归零、桌面图标图案是否恢复，以及帧率/液态玻璃视觉；通过后再向 nabu/hotdogb 的 HakiosGPU ABI 与低 4GB 直出方向推进。正式镜像与生产 HotMetal2+metal2vulkan+Turnip 路线未改动。
+
+## 13. S9：hotdogb fc-fallback + metal_spec_defer=0（2027-01-01）
+
+### 13.1 修复与来源
+
+- 对齐 hotdogb 最新 `main`（`38c47cc`，2027-01-01）的两项活跃修复：
+  - **function constants 回退**（对应 `arcturus-fc-fallback.patch`）：`runtime/ArcturusEngineCA.m` 的 `hm_function_constants` 在 specialization script 解析出的常量数 `n` 小于 `hm_function_constants_declared` 声明的 `d` 时，改用函数声明的 base values，并用 `HM_ONCE` 打印 `function constants: %s's script gave %u of %u declared values: the base values instead`；解决分层图标 uber shader `fa16dhipa4` 只拿到 1/24 常量导致纹理读取折叠消失、图标发淡。完整 script（`n >= d`）仍采用 script values。
+  - **`metal_spec_defer=0`**：放 S9 cmdline，首次 draw 即特化，不再被 spec-defer 的 seen-twice 40ms 门控延迟。
+- 仍包含 S8 的 zero-length no-copy compressed texture 修复（layout-sized bytes）。
+- 补丁文件 `src/arcturus-spike/arcturus-a640-rg16-clear.patch` 14,674 B（5 文件 106 insertions/10 deletions），commit `fe21fcb544b776b068f5bca0182b87878b54b0bc`。
+
+### 13.2 CI 与产物
+
+- CI run `53084356732` SUCCESS；artifact `arcturus-engine-bundle` ID `18379187405`（zip 4,733,505 B sha256 `bd7701d9f50e79f3ed7689b210f7e46f41030f3006bca112a76d783121453def`），fixtures ID `18379552407`。
+- `ArcturusEngine` 9,267,424 B，md5 `0f5b2805b31e40a456f377e5bcfec24c`，sha256 `e117de7560d55efdb3888a477d9c52e7b3b2c1ee8aa1225e18e2a1cc8858d27f`；二进制同时含 `read as its layout` 与 `base values instead`。
+
+### 13.3 S9 诊断镜像（已生成，尚未跑机）
+
+- `shim-445-arcturus-s9-auto300.img` 85,282,816 B，md5 `c9c905a63bacf49c424f39035fe46cf5`，sha256 `cdd1bdcdde2da4b41d0bba6fa14e237e4da07d1087bcb12ea2603a03969c5c68`。
+- 由 S7 auto300 替换 overlay 内 `ArcturusEngine.bundle` 3 个成员并调整 cmdline：追加 `metal_spec_defer=0`，因原 cmdline 1016/1023 字节删掉 0 值调试 token `sweetusbframes=0`（新长度 1018/1023）；保留 `arcturus=1`、`flamereboot=300`、`hotmtl=2`、`sweetgpu=1` 等。脚本回读校验 cmdline、overlay 成员与 launchd 重定向一致。
+- `flash_arcturus_s9.py` / `pull_arcturus_s9.py` / `watch_arcturus_s9_return.py` 已准备未执行；按用户要求仅出镜像，未刷入、未重启设备，正式镜像与生产 HotMetal2+metal2vulkan+Turnip 路线未改动。
+- **下一次跑机核对**：`sb.err` 是否出现 `no-copy compressed texture over 0 bytes is read as its layout's ...`、82 次 refused 是否归零、`function constants: ... base values instead` 是否命中 `fa16dhipa4`、桌面图标图案/发淡是否恢复、液态玻璃与帧率。
