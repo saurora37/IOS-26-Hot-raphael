@@ -12,7 +12,7 @@ index 91782fb..ecd4975 100644
  uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
  // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..dbe0940 100644
+index b8abeaf..55e765a 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -67,8 +67,7 @@ index b8abeaf..dbe0940 100644
  static id
 -hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
 +hm_desc_prop(id desc, const char *selector)
- {
--	id f = hm_orig_fn_constants(self, sel, name, values, error);
++{
 +	SEL sel = sel_getUid(selector);
 +
 +	if (desc != nil && [desc respondsToSelector:sel]) {
@@ -79,7 +78,8 @@ index b8abeaf..dbe0940 100644
 +
 +static void
 +hm_note_created(id f, id values)
-+{
+ {
+-	id f = hm_orig_fn_constants(self, sel, name, values, error);
 +	if (f != nil && values != nil) {
 +		objc_setAssociatedObject(f, &hm_function_values_key, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 +	}
@@ -108,9 +108,9 @@ index b8abeaf..dbe0940 100644
 +	if (f != nil && values != nil) {
 +		objc_setAssociatedObject(f, &hm_function_values_key, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 +	}
- 	return f;
- }
- 
++	return f;
++}
++
 +static id
 +hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
 +{
@@ -130,9 +130,9 @@ index b8abeaf..dbe0940 100644
 +	id values = hm_desc_prop(desc, "constantValues");
 +
 +	hm_note_created(f, values);
-+	return f;
-+}
-+
+ 	return f;
+ }
+ 
 +/* (hakios S19) The completion block must outlive this hook. The library hands the
 + * handler to the compiler scheduler without copying it again, so [wrapped release]
 + * freed it while the compiler still held it: iconservicesagent then died at
@@ -376,10 +376,10 @@ index b8abeaf..dbe0940 100644
  {
  	SEL scriptSel = sel_getUid("specializationAirScript");
 +	id assoc = objc_getAssociatedObject(function, &hm_function_values_key);
-+
+ 
 +	if (assoc != nil) {
 +		unsigned vn = hm_fc_values_constants(assoc, out, max, NULL);
- 
++
 +		if (vn != 0) {
 +			return vn;
 +		}
@@ -577,7 +577,66 @@ index b8abeaf..dbe0940 100644
  }
  
  - (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
-@@ -5844,6 +6219,8 @@ HM_REFUSES_OUT_LOUD
+@@ -4393,50 +4768,7 @@ hm_set_vertex_descriptor(arcturus_engine_program *program, MTLVertexDescriptor *
+ 	return nil;
+ }
+ 
+-/* What a function a pipeline is handed is made of, once per class: its class chain with each class's ivars, and the
+- * public functionConstantsDictionary. Which of them carries the values a pipeline specialised the function with
+- * (-[MTLLibrary newFunctionWithName:constantValues:error:]) is not known from the SDK, and the compiler here takes
+- * every constant as unsupplied until it is: this is the reading that says where they are. */
+-static void
+-hm_describe_function(id f)
+-{
+-	if (!hm_fps_on() && !hm_tracing()) {
+-		return;
+-	}
+-	static Class said[8];
+-	Class c = f != nil ? object_getClass(f) : Nil;
+ 
+-	if (c == Nil) {
+-		return;
+-	}
+-	for (int i = 0; i < 8; i++) {
+-		if (said[i] == c) {
+-			return;
+-		}
+-		if (said[i] == Nil) {
+-			said[i] = c;
+-			break;
+-		}
+-	}
+-	for (Class k = c; k != Nil && k != [NSObject class]; k = class_getSuperclass(k)) {
+-		unsigned n = 0;
+-		Ivar *ivars = class_copyIvarList(k, &n);
+-		char names[768] = "";
+-
+-		for (unsigned i = 0; i < n; i++) {
+-			strlcat(names, i ? ", " : "", sizeof(names));
+-			strlcat(names, ivar_getName(ivars[i]), sizeof(names));
+-		}
+-		free(ivars);
+-		hm_print("a pipeline's function %s: class %s, ivars: %s\n", [[f name] UTF8String], class_getName(k), names);
+-	}
+-	if ([f respondsToSelector:@selector(functionConstantsDictionary)]) {
+-		NSDictionary *fc = [f functionConstantsDictionary];
+-
+-		hm_print("  ... functionConstantsDictionary: %lu entries%s%s\n", (unsigned long)[fc count], [fc count] ? ", e.g. " : "",
+-			 [fc count] ? [[[[fc allKeys] firstObject] description] UTF8String] : "");
+-	}
+-}
+ 
+ /*
+  * The one entry point every form below ends in. The order is: the descriptor's own rules (above), then the compiler
+@@ -4495,7 +4827,6 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
+ 	arcturus_engine_program *program;
+ 	unsigned format;
+ 
+-	hm_describe_function([descriptor fragmentFunction]);
+ 	if (why != nil) {
+ 		return [self hakiosRefuse:error what:"a render pipeline" why:why];
+ 	}
+@@ -5844,6 +6175,8 @@ HM_REFUSES_OUT_LOUD
  {
  	MTLTextureUsage usage;
  	arcturus_engine_texture *texture;
@@ -586,7 +645,7 @@ index b8abeaf..dbe0940 100644
  
  	if (descriptor == nil || ![descriptor isKindOfClass:[MTLTextureDescriptor class]]) {
  		hm_refusal(self, _cmd, "was given no MTLTextureDescriptor; it returns nil");
-@@ -5856,6 +6233,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5856,6 +6189,7 @@ HM_REFUSES_OUT_LOUD
  						  (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage, (uint64_t)offset,
  						  (uint64_t)bytesPerRow);
  	if (texture == NULL && (bytesPerRow % 64 != 0 || offset % 64 != 0)) {
@@ -594,7 +653,7 @@ index b8abeaf..dbe0940 100644
  		const uint8_t *from = (const uint8_t *)arcturus_engine_buffer_contents(_buffer) + offset;
  
  		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
-@@ -5877,7 +6255,16 @@ HM_REFUSES_OUT_LOUD
+@@ -5877,7 +6211,16 @@ HM_REFUSES_OUT_LOUD
  			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
  		return nil;
  	}
@@ -612,7 +671,7 @@ index b8abeaf..dbe0940 100644
  }
  
  /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
-@@ -5959,6 +6346,7 @@ HM_REFUSES_OUT_LOUD
+@@ -5959,6 +6302,7 @@ HM_REFUSES_OUT_LOUD
  	if (_iosurface != NULL) {
  		CFRelease(_iosurface);
  	}
@@ -620,7 +679,7 @@ index b8abeaf..dbe0940 100644
  	free(_shadowBase);
  	if (_turnedSurface != NULL) {
  		arcturus_engine_texture_free(_turnedSurface);
-@@ -6053,8 +6441,8 @@ HM_REFUSES_OUT_LOUD
+@@ -6053,8 +6397,8 @@ HM_REFUSES_OUT_LOUD
  - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
  - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
  - (id)rootResource                  { return self; }
@@ -631,7 +690,7 @@ index b8abeaf..dbe0940 100644
  - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
  - (IOSurfaceRef)iosurface           { return _iosurface; }
  - (NSUInteger)iosurfacePlane        { return _iosurfacePlane; }
-@@ -6241,6 +6629,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
+@@ -6241,6 +6585,18 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
  	hm_fps_shadow(YES, hm_now() - began);
  }
  
@@ -650,7 +709,7 @@ index b8abeaf..dbe0940 100644
  - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
  {
  	if (surface != NULL) {
-@@ -10384,6 +10784,8 @@ hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned cou
+@@ -10384,6 +10740,8 @@ hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned cou
  	h = (h ^ (uint32_t)binding) * 0x100000001b3ull;
  	h = (h ^ length) * 0x100000001b3ull;
  	for (const char *c = build != NULL ? build : ""; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
@@ -659,7 +718,7 @@ index b8abeaf..dbe0940 100644
  	return h;
  }
  
-@@ -10616,6 +11018,41 @@ hm_prewarm_start(void)
+@@ -10616,6 +10974,41 @@ hm_prewarm_start(void)
  	[paths release];
  }
  
@@ -701,7 +760,7 @@ index b8abeaf..dbe0940 100644
  - (arcturus_engine_program *)hakiosProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
  {
  	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
-@@ -10642,10 +11079,17 @@ hm_prewarm_start(void)
+@@ -10642,10 +11035,17 @@ hm_prewarm_start(void)
  	if (!_specFoldKnown && !_specFoldAsked) _specFoldAsked = ask = YES;
  	pthread_mutex_unlock(&_specLock);
  	/* (said before, by this process or on an earlier boot: hm_fold_known) */
@@ -719,7 +778,7 @@ index b8abeaf..dbe0940 100644
  			pthread_mutex_lock(&_specLock);
  			memcpy(_specFold, fold, _specLength);
  			_specFoldKnown = YES;
-@@ -10654,6 +11098,9 @@ hm_prewarm_start(void)
+@@ -10654,6 +11054,9 @@ hm_prewarm_start(void)
  		}
  	}
  	if (ask) {
@@ -729,7 +788,7 @@ index b8abeaf..dbe0940 100644
  		[self retain];
  		dispatch_async(compiling[__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % HM_SPEC_QUEUES], ^{
  			uint8_t fold[256];
-@@ -10664,17 +11111,21 @@ hm_prewarm_start(void)
+@@ -10664,17 +11067,21 @@ hm_prewarm_start(void)
  			unsigned control = 0;
  			for (unsigned i = 0; i < _specLength; i++) {
  				if (ok != 0) fold[i] = 1;   /* (not said: every byte, as before) */
