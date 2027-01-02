@@ -12,7 +12,7 @@ index 91782fb..ecd4975 100644
  uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
  // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index b8abeaf..40d3e62 100644
+index b8abeaf..50fada9 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
 @@ -643,11 +643,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
@@ -132,7 +132,8 @@ index b8abeaf..40d3e62 100644
 +
 +static void
 +hm_fc_print_hex(const char *tag, id data)
-+{
+ {
+-	id f = hm_orig_fn_constants(self, sel, name, values, error);
 +	SEL lenSel = sel_getUid("length"), bytesSel = sel_getUid("bytes");
 +
 +	if (data != nil && [data respondsToSelector:lenSel] && [data respondsToSelector:bytesSel]) {
@@ -261,8 +262,7 @@ index b8abeaf..40d3e62 100644
 +static id
 +hm_fn_constants_common(id (*orig)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **), const char *which,
 +	id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
- {
--	id f = hm_orig_fn_constants(self, sel, name, values, error);
++{
 +	static int said;
 +	id f = orig(self, sel, name, values, error);
  	NSString *other = hm_stand_in(name, f != nil);
@@ -288,9 +288,9 @@ index b8abeaf..40d3e62 100644
 +	if (f != nil && values != nil) {
 +		objc_setAssociatedObject(f, &hm_function_values_key, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 +	}
-+	return f;
-+}
-+
+ 	return f;
+ }
+ 
 +static id
 +hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
 +{
@@ -310,9 +310,9 @@ index b8abeaf..40d3e62 100644
 +	id values = hm_desc_prop(desc, "constantValues");
 +
 +	hm_note_created(f, values, desc, hm_desc_prop(desc, "name"), "descriptor-error");
- 	return f;
- }
- 
++	return f;
++}
++
 +/* (hakios S19) The completion block must outlive this hook. The library hands the
 + * handler to the compiler scheduler without copying it again, so [wrapped release]
 + * freed it while the compiler still held it: iconservicesagent then died at
@@ -1046,6 +1046,98 @@ index b8abeaf..40d3e62 100644
  - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
  {
  	if (surface != NULL) {
+@@ -10384,6 +11157,8 @@ hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned cou
+ 	h = (h ^ (uint32_t)binding) * 0x100000001b3ull;
+ 	h = (h ^ length) * 0x100000001b3ull;
+ 	for (const char *c = build != NULL ? build : ""; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
++	/* v2 fold masks drop float/half animation parameters from the control bytes; old fold files must not load */
++	for (const char *c = "discrete-v2"; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
+ 	return h;
+ }
+ 
+@@ -10616,6 +11391,41 @@ hm_prewarm_start(void)
+ 	[paths release];
+ }
+ 
++/* The control-byte analysis folds everything a branch or a memory address reads; in CoreAnimation's glass shaders
++ * that includes the continuously changing geometry and animation parameters (centres, sizes, radii and matrices,
++ * as float or packed half). Folding them makes every animation frame a fresh specialisation: 394 variants of one
++ * glass shader in a single S24 run, with six compile queues saturated and frames falling back to the uber program.
++ * Keep only discrete integer/flag words; leave float/half words to the runtime constant buffer read, which is
++ * always correct and just keeps that branch live. */
++static unsigned
++hm_fold_drop_float_words(uint8_t *fold, const uint8_t *sample, size_t length)
++{
++	unsigned dropped = 0;
++
++	for (size_t i = 0; i + 4 <= length; i += 4) {
++		if (fold[i] == 0 && fold[i + 1] == 0 && fold[i + 2] == 0 && fold[i + 3] == 0) continue;
++		const uint32_t w = (uint32_t)sample[i] | ((uint32_t)sample[i + 1] << 8) |
++				   ((uint32_t)sample[i + 2] << 16) | ((uint32_t)sample[i + 3] << 24);
++		if ((w & 0x7fffffffu) == 0) {
++			fold[i] = fold[i + 1] = fold[i + 2] = fold[i + 3] = 0;
++			dropped += 4;
++			continue;
++		}
++		const unsigned exp32 = (w >> 23) & 0xffu;
++		bool isFloat = (exp32 >= 0x6cu && exp32 <= 0x92u) || exp32 == 0xffu;
++		for (unsigned h = 0; h < 4 && !isFloat; h += 2) {
++			const unsigned hv = (w >> (h * 8)) & 0xffffu;
++			const unsigned e = (hv >> 10) & 0x1fu;
++			if (e >= 0x06u && e <= 0x1bu) isFloat = true;
++		}
++		if (isFloat) {
++			fold[i] = fold[i + 1] = fold[i + 2] = fold[i + 3] = 0;
++			dropped += 4;
++		}
++	}
++	return dropped;
++}
++
+ - (arcturus_engine_program *)hakiosProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
+ {
+ 	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
+@@ -10646,6 +11456,7 @@ hm_prewarm_start(void)
+ 	if (ask && !hm_boot_arg_set("metal_spec_whole=1")) {
+ 		uint8_t fold[256];
+ 		if (hm_fold_known(foldKey, fold, _specLength)) {
++			hm_fold_drop_float_words(fold, bytes + at, _specLength);
+ 			pthread_mutex_lock(&_specLock);
+ 			memcpy(_specFold, fold, _specLength);
+ 			_specFoldKnown = YES;
+@@ -10654,6 +11465,9 @@ hm_prewarm_start(void)
+ 		}
+ 	}
+ 	if (ask) {
++		uint8_t *sample = (uint8_t *)malloc(_specLength);
++		if (sample == NULL) return [self hakiosSpecSaid:2], _program;
++		memcpy(sample, bytes + at, _specLength);
+ 		[self retain];
+ 		dispatch_async(compiling[__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % HM_SPEC_QUEUES], ^{
+ 			uint8_t fold[256];
+@@ -10664,17 +11478,21 @@ hm_prewarm_start(void)
+ 			unsigned control = 0;
+ 			for (unsigned i = 0; i < _specLength; i++) {
+ 				if (ok != 0) fold[i] = 1;   /* (not said: every byte, as before) */
+-				control += fold[i] != 0;
+ 			}
++			const unsigned dropped = (ok == 0 && !whole) ? hm_fold_drop_float_words(fold, sample, _specLength) : 0;
++			for (unsigned i = 0; i < _specLength; i++) control += fold[i] != 0;
+ 			if (hm_fps_on()) {
+ 				hm_print("specialise: %s: %u of the %u bytes of its buffer %d choose its path%s\n", arcturus_engine_program_name(_program),
+ 					 control, _specLength, _specBinding, ok != 0 ? (whole ? " (metal_spec_whole=1)" : " (not said: all of them)") : "");
++				if (dropped != 0) hm_print("specialise: %s: %u control bytes dropped as float or half (animation parameters)\n",
++							   arcturus_engine_program_name(_program), dropped);
+ 			}
+ 			pthread_mutex_lock(&_specLock);
+ 			memcpy(_specFold, fold, _specLength);
+ 			__atomic_store_n(&_specFoldKnown, YES, __ATOMIC_RELEASE);
+ 			pthread_mutex_unlock(&_specLock);
+ 			if (ok == 0 && !whole) hm_fold_keep(foldKey, fold, _specLength);
++			free(sample);
+ 			[self release];
+ 		});
+ 	}
 diff --git a/graphics/arcturus/src/compiler.cpp b/graphics/arcturus/src/compiler.cpp
 index 5ed5b5f..0e06a15 100644
 --- a/graphics/arcturus/src/compiler.cpp
