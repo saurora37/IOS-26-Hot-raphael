@@ -1,3 +1,16 @@
+diff --git a/graphics/arcturus/include/arcturus-engine/render.hpp b/graphics/arcturus/include/arcturus-engine/render.hpp
+index 91782fb..ecd4975 100644
+--- a/graphics/arcturus/include/arcturus-engine/render.hpp
++++ b/graphics/arcturus/include/arcturus-engine/render.hpp
+@@ -576,6 +576,8 @@ struct GmemPlan {
+ // do -- 38. False with *why otherwise (the pass then runs in sysmem, as before).
+ // SQUARE: the bins' shape (GmemPlan::square).
+ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely = ~0u, bool square = false);
++// the attachments a draw of PROGRAM framebuffer-fetches, as a mask (one it also writes is in both masks)
++uint32_t gmemFetched(const Program& program);
+ // the attachments a draw of PROGRAM writes or reads in PASS (drawnAttachments and its framebuffer fetches), as a mask
+ uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
+ // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
 index b8abeaf..40d3e62 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
@@ -1049,10 +1062,23 @@ index 5ed5b5f..0e06a15 100644
  #else
  
 diff --git a/graphics/arcturus/src/fake_gpu.cpp b/graphics/arcturus/src/fake_gpu.cpp
-index 06e0d30..61f87b3 100644
+index 06e0d30..b6d6850 100644
 --- a/graphics/arcturus/src/fake_gpu.cpp
 +++ b/graphics/arcturus/src/fake_gpu.cpp
-@@ -993,6 +993,8 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
+@@ -593,8 +593,10 @@ bool FakeGpu::check2d(const uint32_t* d, const char* what, uint32_t i, bool samp
+             return false;
+         }
+         const uint32_t ccu = reg(REG_A6XX_RB_CCU_CNTL);
+-        const uint64_t cache = uint64_t(fieldOf(ccu, A6XX_RB_CCU_CNTL_COLOR_OFFSET__MASK, A6XX_RB_CCU_CNTL_COLOR_OFFSET__SHIFT)) << A6XX_RB_CCU_CNTL_COLOR_OFFSET__SCALE |
+-                               uint64_t(fieldOf(ccu, A6XX_RB_CCU_CNTL_COLOR_OFFSET_HI__MASK, A6XX_RB_CCU_CNTL_COLOR_OFFSET_HI__SHIFT)) << 21;
++        // (the descriptors name GMEM by GPU address: the 1 MiB window starts at kGmemBase, and the colour cache sits at
++        // its end, so the bins are below kGmemBase + the CCU colour offset)
++        const uint64_t cache = kGmemBase + (uint64_t(fieldOf(ccu, A6XX_RB_CCU_CNTL_COLOR_OFFSET__MASK, A6XX_RB_CCU_CNTL_COLOR_OFFSET__SHIFT)) << A6XX_RB_CCU_CNTL_COLOR_OFFSET__SCALE |
++                               uint64_t(fieldOf(ccu, A6XX_RB_CCU_CNTL_COLOR_OFFSET_HI__MASK, A6XX_RB_CCU_CNTL_COLOR_OFFSET_HI__SHIFT)) << 21);
+         if (pitch != uint64_t(binW) * bpp || base + uint64_t(binW) * binH * bpp > cache ||
+             fieldOf(d[2], A6XX_TEX_CONST_2_TYPE__MASK, A6XX_TEX_CONST_2_TYPE__SHIFT) != A6XX_TEX_2D ||
+             fieldOf(d[5], A6XX_TEX_CONST_5_DEPTH__MASK, A6XX_TEX_CONST_5_DEPTH__SHIFT) != 1) {
+@@ -993,6 +995,8 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
          want = R2D_FLOAT16;
          break;
      case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: want = R2D_FLOAT32; break;
@@ -1061,7 +1087,7 @@ index 06e0d30..61f87b3 100644
      case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: want = R2D_INT32; break;
      case FMT6_8_UINT: want = R2D_INT8; break;
      default: break;
-@@ -1079,7 +1081,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
+@@ -1079,7 +1083,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
              pixel[0] = uint8_t(v);
              pixel[1] = uint8_t(v >> 8);
          }
@@ -1071,7 +1097,7 @@ index 06e0d30..61f87b3 100644
      } else {
          for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
 diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
-index e5b219b..3d3defc 100644
+index e5b219b..5b0dcc4 100644
 --- a/graphics/arcturus/src/render.cpp
 +++ b/graphics/arcturus/src/render.cpp
 @@ -10,7 +10,9 @@
@@ -1192,7 +1218,43 @@ index e5b219b..3d3defc 100644
      if (f.fmt6 == FMT6_16_16_16_16_FLOAT && f.bytesPerPixel == 8) {
          out[0] = halfOf(float(rgba[0])) | halfOf(float(rgba[1])) << 16;
          out[1] = halfOf(float(rgba[2])) | halfOf(float(rgba[3])) << 16;
-@@ -3885,6 +3965,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+@@ -2586,14 +2666,18 @@ bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
+     return true;
+ }
+ 
+-uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
+-    uint32_t mask = drawnAttachments(program, pass);
++uint32_t gmemFetched(const Program& program) {
++    uint32_t mask = 0;
+     for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
+         if (program.fs.k.textures[i].fbTarget != 0) mask |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
+     }
+     return mask;
+ }
+ 
++uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
++    return drawnAttachments(program, pass) | gmemFetched(program);
++}
++
+ uint32_t drawnAttachments(const Program& program, const RenderPass& pass) {
+     uint32_t mask = 0;
+     for (uint32_t i = 0; i < kMaxColorOutputs && i < program.fs.numColorOutputs; i++) {
+@@ -3717,9 +3801,12 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+     // (a draw into an attachment the pass's like did not touch, which has no bin: the tiles end before it, as before a
+     // draw they cannot replay, and the pass goes on in a pass of its own planned anew; its like's next time has a bin
+     // for it -- closePass notes it as touched)
+-    const uint32_t needs = render::gmemNeeds(program, pass);
++    // (the fetch mask is the shader's own: an attachment it both writes and fetches is still fetched, so a dead one's
++    // fetch is caught as a miss here and excluded from dead -- its fetch descriptor would read GMEM at base 0, over a
++    // bin the wider attachment did not size: S21/S22 CB1 SMMU faults at far 0x221e00 / 0x236600 and S21's 0x221280)
++    const uint32_t fetched = render::gmemFetched(program);
++    const uint32_t needs = render::drawnAttachments(program, pass) | fetched;
+     // (a dead attachment's writes are dropped, not missed; a read of one is: GmemPlan::dead)
+-    const uint32_t fetched = needs & ~render::drawnAttachments(program, pass);
+     const uint32_t deadNow = joins && open_->gmem ? open_->plan.dead : 0u;
+     const uint32_t wanted = (needs & ~deadNow) | fetched;
+     const bool missed = tileable && joins && open_->gmem && (wanted & open_->plan.unplanned) != 0;
+@@ -3885,6 +3972,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
              }
          }
      }
@@ -1207,7 +1269,7 @@ index e5b219b..3d3defc 100644
      Piece passTable;
      pm4::Stream head, headSys;
      bool seedQuick = false;
-@@ -3918,7 +4006,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+@@ -3918,7 +4013,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
          if (ccuSysmem_ && options.gmem) passOpts.ccuCntl = false;
          seedQuick = passOpts.batchQuick;
          seedNoCcu = !passOpts.ccuCntl;
@@ -1218,7 +1280,7 @@ index e5b219b..3d3defc 100644
              (dual && !render::encodeBegin(headSys, pass, passTable.gpuAddress(), passTable.contents(), &why, passOpts))) {
              gmemClears_ = 0;
              return refuseWork(why);
-@@ -4137,7 +4227,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+@@ -4137,7 +4234,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
          open_->dual = dual;
          open_->gmem = gmem;
          open_->plan = plan;
@@ -1301,7 +1363,7 @@ index 0bcd053..d5c313d 100644
     ralloc_free(ctx);
     return num;
 diff --git a/graphics/arcturus/validation/render_test.cpp b/graphics/arcturus/validation/render_test.cpp
-index 8e80c3f..ee33503 100644
+index 8e80c3f..097a25d 100644
 --- a/graphics/arcturus/validation/render_test.cpp
 +++ b/graphics/arcturus/validation/render_test.cpp
 @@ -2598,6 +2598,11 @@ TEST(a_clear_packs_the_colour_as_each_format_holds_it) {
@@ -1316,7 +1378,16 @@ index 8e80c3f..ee33503 100644
      };
      for (const Case& c : cases) {
          Rig r;
-@@ -6329,6 +6334,40 @@ TEST(an_attachment_written_for_nothing_has_no_bin) {
+@@ -4924,7 +4929,7 @@ TEST(a_draw_that_reads_its_target_gets_the_target_as_a_texture_and_a_barrier_bef
+     CHECK_EQ((gw[0] & A6XX_TEX_CONST_0_TILE_MODE__MASK) >> A6XX_TEX_CONST_0_TILE_MODE__SHIFT, uint32_t(TILE6_2));
+     CHECK_EQ(gw[0] & A6XX_TEX_CONST_0_SWAP__MASK, 0u);
+     CHECK_EQ((gw[2] & A6XX_TEX_CONST_2_PITCH__MASK) >> A6XX_TEX_CONST_2_PITCH__SHIFT, 64u * 4);
+-    CHECK(gw[4] == 0 && (gw[5] & A6XX_TEX_CONST_5_BASE_HI__MASK) == 0);
++    CHECK(gw[4] == kGmemBase && (gw[5] & A6XX_TEX_CONST_5_BASE_HI__MASK) == 0);
+     pm4::Stream gb;
+     std::string gwhy;
+     auto gt = newBuffer(*r.gpu, render::kTableBytes, &gwhy);
+@@ -6329,6 +6334,85 @@ TEST(an_attachment_written_for_nothing_has_no_bin) {
      (void)c5;
  }
  
@@ -1354,10 +1425,55 @@ index 8e80c3f..ee33503 100644
 +    CHECK_EQ(coordsWrong(*t), 0u);
 +}
 +
++// ...and a fetch of a dead attachment is not dropped with its writes: a draw that both writes and framebuffer-fetches
++// attachment 1 must neither let its fetch be dead (no bin, base 0) nor stay in a pass whose narrowed plan has no bin
++// for it. S21/S22's CB1 SMMU faults (far 0x221e00 / 0x236600) were an RGBA16Float fetch at base 0 over a bin sized
++// for BGRA8 alone (576 x 416 pixels); a shader that fetched and wrote its color(1) had fetched == 0 in that mask.
++TEST(a_fetch_of_a_written_attachment_is_not_dead_or_missed) {
++    Rig r;
++    const Program flat = flatProgram();
++    Program mrtFb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "tri_fb_mrt"};
++    CHECK_EQ(uint32_t(mrtFb.fs.fbRead), 1u);
++    CHECK_EQ(uint32_t(mrtFb.fs.k.textures[0].fbTarget), 1u);
++    // make the fetch target attachment 1 and have the draw write attachment 1 as well (the shader's words are unchanged:
++    // the fake GPU runs no instructions; the encoder reads the program's attachments and fetch slot from these fields)
++    mrtFb.fs.k.textures[0].fbTarget = 2;
++    mrtFb.fs.colorRegid[1] = mrtFb.fs.colorRegid[0];
++    mrtFb.fs.numColorOutputs = 2;
++    mrtFb.moreBlend[0] = mrtFb.blend;
++    auto t = target(r, 480, 480, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
++    auto u = target(r, 480, 480, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
++    fillCoords(*t);
++    RenderPass a;
++    a.color0 = t.get();
++    a.load = LoadAction::kLoad;
++    a.more[0].texture = u.get();
++    a.more[0].load = LoadAction::kDontCare;
++    a.more[0].store = StoreAction::kDontCare;
++    auto frame = [&](const Program& p) {
++        auto cb = r.queue->commandBuffer();
++        cb->setGmemMinDraws(1);
++        CHECK(cb->draw(p, a, wholeDraw(3, 480, 480), Bindings{}, Bindings{}));
++        cb->commit();
++        cb->waitUntilCompleted();
++        CHECK(cb->status() == CommandBuffer::kCompleted);
++        const auto s = r.fake->stats();
++        CHECK_EQ(s.faults, 0u);
++        if (s.faults) std::printf("       %s\n", s.lastFault.c_str());
++        return cb->counts();
++    };
++    // the like first draws the screen alone: attachment 1 is stored by nothing, and its like never read it
++    frame(flat);
++    // then a draw that fetches attachment 1 while writing it: it has a bin and the tiles stay in one pass
++    const auto c = frame(mrtFb);
++    CHECK_EQ(c.gmemPasses, 1u);
++    CHECK_EQ(c.passes, 1u);
++}
++
  // ...but not a pass with a depth: the depth lives in the bins alone, and a draw its narrowed plan has no bin for would end
  // the tiles there and lose it -- the pass going on loads the depth from memory that never had it (Settings' icon in
  // iconservicesagent, RenderBox's pass with a cleared depth, drawn without its background, 28.11). Its like drew into the
-@@ -6651,7 +6690,7 @@ TEST(a_dontcare_attachment_is_loaded_only_when_the_granules_pass_its_last_row) {
+@@ -6651,7 +6735,7 @@ TEST(a_dontcare_attachment_is_loaded_only_when_the_granules_pass_its_last_row) {
  // same bytes for BGRA8 (whose swap the store puts back), sRGB RGBA8 and RGBA16Float. A format gmemClearWords does not
  // pack (R32Float) is filled as before and loaded.
  TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
