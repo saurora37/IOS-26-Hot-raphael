@@ -373,3 +373,52 @@
 - **本次启动段 refused=0**：sb.err 行 457–497（41 行）、bb.err 行 1034–1053（20 行）`refused` 均为 0（文件前部 82/852 条为旧启动段历史）。`arcturus-sweet: opened IOAcceleratorES v2 ... gmem=0x100000@0x100000 window=0x1100000000+0x100000000`（sb）/`0x1000000000+0x100000000`（bb）。SpringBoard/backboardd/iconservicesagent 无崩溃；CRASH 仅既有 MessagesBlastDoo 8 次。
 - **帧率/显示**：`SWEET FB: 5s` 23 窗口、总 1425 swaps；最高 33.2 fps（83.572s，166 swaps），43.562s 28.6 fps，158.571s 27.4 fps，稳态 10 fps（50 swaps/5s）；219.388s `SWEET FB: display off` 后无 swap（息屏空闲，非 GPU 停顿），318.325s `FLAME WDT: flamereboot=300 reached` 约 357s 正常回落。触摸心跳 `events=9389 errors=10`（S9 11167/errors 0，后续留意）。
 - **结论**：S11 活跃段零 SMMU fault、零 fence hang/软恢复，dead 附件 Clear 越界 GMEM 根因与修复成立，GMEM 保持开启可稳定工作；性能与 S9 不可直接对比（S11 219s 即息屏、交互少，最高 33.2 vs S9 53.6 fps）。下一步按需验证 UI/图标发淡与性能，再评估 GMEM 性能与正式路线切换。
+
+
+## 15. S12–S18：图标 uber function constants 探测（2027-01-01）
+
+- 目标：定位分层图标 uber shader（`fa16dhipa4` 等）function constants / base values 读取与特化输入问题，为后续 fc-fallback 做准备。该阶段均为诊断探针，不改生产路线。
+- S12：探测图标 uber 的 function constant base values 与 script entries（`fix(arcturus): S12 probe function constant base values and script entries for icon uber`）。
+- S13：捕获 `setFunctionConstants`，检查 `_MTLFunction` 的 constant ivars。
+- S14：hook `_MTLLibraryInternal`，打印 `setFunctionConstants` 数组内容。
+- S15：hook function descriptor / completion 创建路径，dump `_functionData` / `_programObject` / `_libraryData`。
+- S16：枚举 `MTLFunctionConstantValuesInternal` 存储与 indexed / named constant 数组。
+- S17：打印 AIR 声明的 function constant 数量与 initializer bits。
+- S18：直接读取 `MTLIndexedConstantValue` 字节并打印完整向量 constant words。
+- 上述探针均累积在 `src/arcturus-spike/arcturus-a640-rg16-clear.patch`；S9 已合入的 hotdogb fc-fallback（script 常量数不足时改用声明的 base values）在此阶段继续保留。
+
+## 16. S19–S26：Arcturus A640 诊断线修复与性能收敛（2027-01-02）
+
+### 16.1 S19/S20：dead 附件 GMEM tile Clear 掩码时机修复
+
+- **S19 实机**：completion block 存活修复后 iconservicesagent 不再 `pc=0` 崩溃（图标显示仍异常，暂缓）；活跃段 165.995s / 168.970s 仍出现 2 次 CB1 SMMU fault（far `0x204f00` / `0x200240`，刚过 GMEM 1 MiB 上界 `0x200000`），soft reset + CP init 均恢复；`SWEET FB: 5s` 峰值约 41–56 fps。
+- **S20 根因**：S11/S19 在 `CommandBuffer::draw` 的 `if (!joins)` 收集 Clear 位之前就执行 `gmemClears_ &= ~plan.dead`，随后 `LoadAction::kClear` 又把 dead 附件位加回 `gmemClears_` 并写入 `open_->clears`；dead 附件 `base=0` 且无 bin，tile Clear 按 planned 附件尺寸的 bin 从 GMEM 原点填充，越过 1 MiB 窗口触发 SMMU fault。
+- **S20 修复**（`src/render.cpp`）：Clear 位收集后统一用 `deadClears = gmem ? plan.dead : 0`，`open_->clears = gmemClears_ & ~deadClears`，`codeBegin` 传 `gmemClears_ | deadClears` 跳过 dead 附件的 2D 兜底 Clear；`gmemClearWords` 增加 `FMT6_16_16_FLOAT`（RG16Float 4bpp）打包。回归测试新增 `_dead_attachments_clear_is_not_run_in_the_tiles` 与 RG16Float clear 校验。
+- **S20 实机**：`logs20.txt` 中 `smmu cb1` / `fault-diag` / `clearing smmu` / `v2 fence wait` / `recover:` / `trigger reset` / `gpu hang` / `refused:` 全 0；29 条 `SWEET GPU: 5s` 全部 0 missed；峰值 26.2 fps（本轮停在锁屏，未覆盖图标路径）。
+
+### 16.2 S21：进入桌面、图标真实渲染与性能
+
+- **进展**：`logs21.txt` 确认进入桌面并触发图标渲染，iconservicesagent `ARCTURUS ICON` 516 行（draw #0–#95），SpringBoard 72 行；`SWEET FB: 5s` 活跃窗口峰值 **65.4 fps**，多窗口 40–56 fps，`SWEET GPU: 5s` 全部 0 missed。
+- **仍阻塞**：
+  1. 3 次 CB1 SMMU fault（118.713s far `0x221280`、120.400s far `0x200600`、209.315s far `0x201a00`，均越过 `0x200000`）；前两次软恢复成功，第三次 `recover -1` 后 cameracaptured SIGSEGV；
+  2. GPU 池峰值 896 MB 触顶，backboardd 当前段 2021 次 `refused: ... Cannot allocate memory`；
+  3. iconservicesagent / SpringBoard 部分 shader 链接编译耗时长（如 `VfxXgh+A3Xghfc` 单条 15.3s）。
+
+### 16.3 S22 live-glass 与 S23 fetched-mask 修复
+
+- **S22 live-glass**：定位通知栏下拉透明/无液态玻璃的直接原因为 `phone/media/inject_sysfix.c` 的 `hot_try_hook_backdrop_layer` 默认把 SpringBoard/backboardd 的 `CABackdropLayer` 强制 `setEnabled:NO`，仅当 `/private/var/local/live-glass` 存在时恢复实时 capture/blur。S22 overlay 增加该文件后，`glass_background` / `glass_foreground` / `variable_blur` / `sdf_filter` 管线运行，`refused` / `Cannot allocate` 归 0；GPU 池峰值 849 MB，`SWEET FB: 5s` 最高约 40.6 fps，后期 30–38 fps。
+- **仍复现 2 次 CB1 SMMU fault**（far `0x221e00` / `0x236600`，均越过 `0x200000`，均软恢复）。
+- **S23 根因**：`src/render.cpp` 原 `fetched = needs & ~drawnAttachments(program, pass)` 把“既写又 framebuffer fetch”的附件从 fetched 掩码漏掉，dead 判定排除不了它；narrow pass 不给它 bin（base=0），`stageTextures` 仍按附件自身 bpp（RGBA16F 8bpp）生成 TILE6_2 fetch 描述符，以 `0x100000` 为基按 8bpp 读取按 BGRA8 4bpp 分配的 576×416 bin，越过 1 MiB GMEM 窗口（9 个 far 地址均落在该 bin 几何内）。
+- **S23 修复**：新增 `render::gmemFetched(program)` 独立遍历 `fs.k.textures` 的 `fbTarget`；`gmemNeeds = drawnAttachments | gmemFetched`，`fetched = gmemFetched`；`wanted = (needs & ~deadNow) | fetched`，dead 判定包含写+fetch 附件。新增回归测试 `a_fetch_of_a_written_attachment_is_not_dead_or_missed`，并修正 fake GPU 的 GMEM fetch 上界校验（`kGmemBase + CCU_COLOR_OFFSET`）。
+- **S23 实机**：`logs23.txt` 中 `SMMU cb` / `fault-diag` / `recover:` / `GPU hang` / `fence wait` 全 0，所有 `SWEET GPU: 5s` 为 `0 missed`，GPU 池峰值 397 MB，无 refused/CRASH；活跃动画 19.0–20.8 fps，静态 10.0 fps；图标路径本轮未触发。
+- **补丁与 CI**：补丁 `arcturus-a640-s23-fetched.patch` 69,651 B；commit `d63b1c533fac05662ff0586ab56ce55f48d7c2de`；CI run 53266922245 SUCCESS，artifact 18452977303；`ArcturusEngine` 9,286,512 B md5 `1b46118004c3610bc6d754830b776003`。
+
+### 16.4 S24–S26：shader 特化编译风暴与 fold mask 浮点范围修复
+
+- **S24（`metal_spec_defer=40` 诊断）**：S23 中 backboardd 84 次特化共 24.85s，其中 `VfxXgh+A2Xghfc` 74 次；S24 用 `metal_spec_defer=40` 未压住特化，反升至 backboardd 921 次特化共 86.045s（平均 93.4ms，最大 1146ms）——`variable_blur_vert_lph+glass_background_no_bleed_lph` 394 次、`sdf_filter_vert_lph+glass_foreground_sdf_lph` 291 次、`VfxXgh+A2Xghfc` 234 次；SpringBoard 149 条 linked 共 19.24s（含 `VfxXgh+A3Xghfc` 单条 16.6s）；GPU 池峰值 1035 MB，`pool: no ... bytes free` 22 次；`SWEET FB: 5s` 峰值 55.8 fps 但停顿明显。
+- **根因**：`knownBufferControlBytes()` 把进入分支/地址的 UBO 字节都标为控制字节，CoreAnimation 玻璃 shader 的浮点/半浮点动画坐标、半径、矩阵也被当作控制常量参与折叠，动画每帧生成新 key。
+- **S25（`hm_fold_drop_float_words()`）**：对 fold mask 中 float32（指数 `0x6c–0x92` / `0xff`）、packed half（指数 `0x06–0x1b`）及 ±0 的 4 字节 word 清零，只保留离散整数/标志；新 fold 与缓存加载 fold 都过滤；`hm_fold_key` 加 `discrete-v2` salt。
+- **S25 实机**：玻璃 shader 特化风暴被压住——`variable_blur...+glass_background_no_bleed_lph` 394→1 次、`sdf_filter...+glass_foreground_sdf_lph` 291→1 次；热缓存命中使 backboardd 416 次/1.28s（S24 857/4.18s）、SpringBoard 55 次/0.17s（S24 149/19.24s，`VfxXgh+A3Xghfc` 7ms vs 16.6s）、iconservicesagent 221 次/0.46s（S24 513/7.08s）；GPU 池峰值 873 MB，`pool: no` 4 次；图标渲染 `ARCTURUS ICON` icons 522 行 / sb 225 行。但新回归：`VfxXgh+A2Xghfc` 的 52B UBO 中整数/标志字节被浮点过滤误伤（变化 byte 位置 21→8），通用分支全活导致 shader 膨胀到 192–36,480 words（平均 16,525），backboardd 73 次编译共 286.7s（Vfx 71 次/286.4s，平均 4.03s，最大 10.27s）。
+- **S26 修复**：`runtime/ArcturusEngineCA.m` 仅对名字含 `glass_` / `sdf_filter_` / `variable_blur_` 的 shader 应用浮点过滤（缓存加载与新生成 fold 都用 `foldFloat` 门控），`VfxXgh+A2Xghfc` 等 VFX uber 保留完整 fold mask；`hm_fold_key` salt 升为 `discrete-v3`，使 S25 坏 fold 缓存失效。
+- **S26 补丁/CI**：完整累计补丁 74,858 B，commit `acd78d323141da802b8c5f2c8dedef56f871b97b`；CI run 53284951980 SUCCESS，artifact 18460178338；`ArcturusEngine` 9,286,560 B md5 `bd8bcb301cdbbdc6336d676dde9bdcdf` sha256 `c4eff23a539f8c32c26d938df53a508ffaf5b0cdc479284bebcebaa5c7561065`；镜像 `shim-445-arcturus-s26-foldscope-auto300.img` 85,303,296 B md5 `8e00f35324b4775762629fe48426dc74` sha256 `f4e1bcf9a4552319e9007af87b9f6cc21dd5d6012dcfb7cea5612065c7d7f2d8`；cmdline 保持 `arcturus=1 metal_spec_defer=120 metal_fps=1`（含 `flamereboot=300`，保留 `private/var/local/live-glass`）。
+- **S26 状态**：已通过 TWRP 写入 `/dev/block/sde49`（20,826 块），回读前缀 md5 一致；设备停在 TWRP 等手动重启，S26 实机日志待回收。验证点：`VfxXgh+A2Xghfc` 恢复约 43/52 个控制字节并回到约 200-word / 0.3s 小特化、玻璃 shader 仍只特化 0–1 次、backboardd 总编译耗时从 286.7s 回落、帧率与 GPU 池不回归。生产主线 HotMetal2 + metal2vulkan + Turnip 与正式镜像未改动。

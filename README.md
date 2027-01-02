@@ -2,11 +2,18 @@
 
 **把 Apple iOS 26（Darwin 25.5 / “Sweet” xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+ / Adreno 640）上搬的移植工作仓。**
 
-上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → **NativeMetal A640 实验路线 Stage 19（GMEM 4x MSAA render-to-texture 三角形实机 PASS）**。
+上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → NativeMetal A640 实验线 Stage 19 → **Arcturus 原生 Metal 诊断线 S26（fold mask 浮点过滤范围修复，待实机验证）**。
 
 > ⚠️ 本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件，请自行准备。
 
-## 最新状态（2026-12-30 · NativeMetal A640 Stage 19 实机 PASS）
+## 最新状态（2027-01-02 · Arcturus 原生 Metal 诊断线 S26）
+
+- **生产主线不变**：GPU 生产路线仍为 HotMetal2 + metal2vulkan + Turnip，正式镜像与正式 overlay 未改动；Arcturus 仅在独立分支 `arcturus-spike` / 诊断镜像中验证。
+- **S21–S23 打通与稳定**：S20 修掉 dead 附件 GMEM tile Clear 掩码时机问题（零 SMMU fault）；S21 桌面/图标路径真实渲染，峰值 65.4 fps；S22 用 `/private/var/local/live-glass` 恢复 `CABackdropLayer` 实时 capture/blur；S23 修复“既写又 framebuffer fetch”附件漏判（`gmemFetched` 纳入 needs/dead 判定），活跃段 SMMU fault / recover / fence wait 全 0，GPU 池峰值 397 MB，活跃动画 19–20.8 fps。
+- **S24–S26 修 shader 特化风暴**：S24 暴露玻璃 / Vfx shader 每帧生成新 fold key（backboardd 921 次特化/86s）；S25 过滤 fold mask 中的 float/half 字，玻璃 shader 特化 394→1、291→1，但误伤 `VfxXgh+A2Xghfc` 控制字节导致 34k-word 膨胀；S26 将浮点过滤限定到 `glass_` / `sdf_filter_` / `variable_blur_` shader 并用 `discrete-v3` 失效旧缓存，恢复 Vfx 完整 fold。
+- **S26 产物与状态**：累计补丁 `src/arcturus-spike/arcturus-a640-rg16-clear.patch`，commit `acd78d32`；CI run 53284951980 SUCCESS；诊断镜像 `shim-445-arcturus-s26-foldscope-auto300.img` md5 `8e00f35324b4775762629fe48426dc74` 已刷入 boot 分区并回读一致；设备停在 TWRP 等手动重启，待回收日志验证。详见 [`docs/ARCTURUS-SPIKE.md`](docs/ARCTURUS-SPIKE.md)。
+
+## NativeMetal A640 实验线（2026-12-30 · Stage 19 实机 PASS）
 
 - **生产主线不变**：GPU/显示继续走 HotMetal2 + metal2vulkan + Turnip；显示固定走借 ABL 面板 + 低 4GB staging 槽。NativeMetal A640 为诊断镜像实验线，仅 boot-arg `a640smoke=1` 门控，不进正式系统、不替换生产主线。
 - **已完成**：Stage 12 A640 GMEM/CCU 参数与 sysmem↔gmem 切换 PASS；Stage 13 GMEM clear→store resolve PASS；Stage 14/15 排除 window_offset / 复用缓存 / `gmem_offset=0x4000`；Stage 17 确认 `RB_RESOLVE_CNTL_3` 64×64 bin 几何（raw `0x402`）是 GMEM LOAD→STORE resolve 的必要且充分条件；**Stage 18 打通完整 GMEM render-to-texture 3D 路径**：sysmem src → GMEM LOAD → bin markers `0x14`/`0x16`/`0x7` → 3D triangle draw → GMEM STORE → sysmem dst，64×64 RGBA8；**Stage 19 补齐 GMEM 4x MSAA render-to-texture**：GMEM CLEAR 4x → 4x MSAA 3D triangle draw → MSAA 4x resolve STORE → sysmem dst，64×64 RGBA8。
