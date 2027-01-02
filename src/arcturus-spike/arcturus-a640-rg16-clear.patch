@@ -1033,6 +1033,21 @@ index b8abeaf..40d3e62 100644
  - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
  {
  	if (surface != NULL) {
+diff --git a/graphics/arcturus/src/compiler.cpp b/graphics/arcturus/src/compiler.cpp
+index 5ed5b5f..0e06a15 100644
+--- a/graphics/arcturus/src/compiler.cpp
++++ b/graphics/arcturus/src/compiler.cpp
+@@ -118,6 +118,10 @@ bool knownBufferControlBytes(const void*, size_t, const FunctionConstants&, uint
+ std::string stageCacheFileName(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) { return {}; }
+ 
+ unsigned stageCachePrune() { return 0; }   // (no compiler, no stages of its own: nothing to take away)
++size_t lastPhases(char* out, size_t cap) {
++    if (out != nullptr && cap != 0) out[0] = 0;
++    return 0;
++}
+ 
+ #else
+ 
 diff --git a/graphics/arcturus/src/fake_gpu.cpp b/graphics/arcturus/src/fake_gpu.cpp
 index 06e0d30..61f87b3 100644
 --- a/graphics/arcturus/src/fake_gpu.cpp
@@ -1056,7 +1071,7 @@ index 06e0d30..61f87b3 100644
      } else {
          for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
 diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
-index e5b219b..77cdd93 100644
+index e5b219b..3d3defc 100644
 --- a/graphics/arcturus/src/render.cpp
 +++ b/graphics/arcturus/src/render.cpp
 @@ -10,7 +10,9 @@
@@ -1166,19 +1181,52 @@ index e5b219b..77cdd93 100644
      case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
          out->ifmt = R2D_INT32;
          for (uint32_t i = 0; i < channels; i++) {
-@@ -3885,6 +3961,12 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+@@ -2556,6 +2632,10 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4])
+         }
+         return true;
+     }
++    if (f.fmt6 == FMT6_16_16_FLOAT && f.bytesPerPixel == 4) {
++        out[0] = halfOf(float(rgba[0])) | halfOf(float(rgba[1])) << 16;
++        return true;
++    }
+     if (f.fmt6 == FMT6_16_16_16_16_FLOAT && f.bytesPerPixel == 8) {
+         out[0] = halfOf(float(rgba[0])) | halfOf(float(rgba[1])) << 16;
+         out[1] = halfOf(float(rgba[2])) | halfOf(float(rgba[3])) << 16;
+@@ -3885,6 +3965,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
              }
          }
      }
 +    // A dead attachment has no bin (plan.unplanned, base 0): its Clear must not run in the tiles. A tile Clear
 +    // at base 0 fills from GMEM's origin with the attachment's own format over the bins the planned ones sized --
 +    // past the 1 MiB window when the dead one is wider than they are, which the SMMU takes as a translation fault
-+    // (S9: far 0x204200 / 0x236200, just above the window's end). Its writes were dropped; so is its Clear.
-+    if (gmem) gmemClears_ &= ~uint32_t(plan.dead);
++    // (S9: far 0x204200 / 0x236200, just above the window's end). Its writes were dropped; so is its Clear -- after
++    // the pass's clear bits are gathered below (masking gmemClears_ here ran before they were set, so S19 still
++    // cleared its dead attachments and faulted at 0x204f00 / 0x200240).
++    const uint32_t deadClears = gmem ? uint32_t(plan.dead) : 0u;
 +    render::iconDebugDraw(program, pass, d, *fsb, gmem);
      Piece passTable;
      pm4::Stream head, headSys;
      bool seedQuick = false;
+@@ -3918,7 +4006,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+         if (ccuSysmem_ && options.gmem) passOpts.ccuCntl = false;
+         seedQuick = passOpts.batchQuick;
+         seedNoCcu = !passOpts.ccuCntl;
+-        if (!render::encodeBegin(head, pass, passTable.gpuAddress(), passTable.contents(), &why, passOpts, gmemClears_) ||
++        // (a dead attachment's 2D Clear is skipped too: its bit in deadClears keeps clearAll from filling memory that
++        // nothing reads, while open_->clears below leaves its tile Clear out)
++        if (!render::encodeBegin(head, pass, passTable.gpuAddress(), passTable.contents(), &why, passOpts, gmemClears_ | deadClears) ||
+             (dual && !render::encodeBegin(headSys, pass, passTable.gpuAddress(), passTable.contents(), &why, passOpts))) {
+             gmemClears_ = 0;
+             return refuseWork(why);
+@@ -4137,7 +4227,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
+         open_->dual = dual;
+         open_->gmem = gmem;
+         open_->plan = plan;
+-        open_->clears = gmemClears_;
++        open_->clears = gmemClears_ & ~deadClears;
+         memcpy(open_->clearWords, gmemClearWords_, sizeof open_->clearWords);
+         gmemClears_ = 0;
+         open_->kind = kind;
 diff --git a/graphics/arcturus/src/texture.cpp b/graphics/arcturus/src/texture.cpp
 index 96bbffe..7842005 100644
 --- a/graphics/arcturus/src/texture.cpp
@@ -1253,7 +1301,7 @@ index 0bcd053..d5c313d 100644
     ralloc_free(ctx);
     return num;
 diff --git a/graphics/arcturus/validation/render_test.cpp b/graphics/arcturus/validation/render_test.cpp
-index 8e80c3f..7f82a08 100644
+index 8e80c3f..ee33503 100644
 --- a/graphics/arcturus/validation/render_test.cpp
 +++ b/graphics/arcturus/validation/render_test.cpp
 @@ -2598,6 +2598,11 @@ TEST(a_clear_packs_the_colour_as_each_format_holds_it) {
@@ -1268,3 +1316,53 @@ index 8e80c3f..7f82a08 100644
      };
      for (const Case& c : cases) {
          Rig r;
+@@ -6329,6 +6334,40 @@ TEST(an_attachment_written_for_nothing_has_no_bin) {
+     (void)c5;
+ }
+ 
++// ...and its Clear is dropped with its writes: a dead attachment is planned at base 0 with no bin; a tile Clear
++// for it would fill from GMEM's origin in its own format over bins the planned attachments sized, past the end of
++// GMEM when it is wider (S9/S19's SMMU faults at far 0x204f00 / 0x200240 there; the fake faults on the clear).
++TEST(a_dead_attachments_clear_is_not_run_in_the_tiles) {
++    Rig r;
++    const Program flat = flatProgram();
++    auto t = target(r, 480, 480, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
++    auto u = target(r, 480, 480, kTextureUsageRenderTarget, PixelFormat::kRGBA16Float);
++    fillCoords(*t);
++    RenderPass a;
++    a.color0 = t.get();
++    a.load = LoadAction::kLoad;
++    a.more[0].texture = u.get();
++    a.more[0].load = LoadAction::kClear;
++    a.more[0].clearColor[0] = 0.25;
++    a.more[0].clearColor[3] = 0.5;
++    a.more[0].store = StoreAction::kDontCare;
++    uint32_t clearsBefore = 0;
++    for (int f = 0; f < 2; f++) {
++        auto cb = r.queue->commandBuffer();
++        cb->setGmemMinDraws(1);
++        CHECK(cb->draw(flat, a, wholeDraw(3, 480, 480), Bindings{}, Bindings{}));
++        cb->commit();
++        cb->waitUntilCompleted();
++        CHECK(cb->status() == CommandBuffer::kCompleted);
++        const auto s = r.fake->stats();
++        CHECK_EQ(s.faults, 0u);
++        if (s.faults) std::printf("       %s\n", s.lastFault.c_str());
++        if (f == 1) CHECK_EQ(s.tileClears - clearsBefore, 0u);   // (the dead one's Clear, dropped)
++        clearsBefore = s.tileClears;
++    }
++    CHECK_EQ(coordsWrong(*t), 0u);
++}
++
+ // ...but not a pass with a depth: the depth lives in the bins alone, and a draw its narrowed plan has no bin for would end
+ // the tiles there and lose it -- the pass going on loads the depth from memory that never had it (Settings' icon in
+ // iconservicesagent, RenderBox's pass with a cleared depth, drawn without its background, 28.11). Its like drew into the
+@@ -6651,7 +6690,7 @@ TEST(a_dontcare_attachment_is_loaded_only_when_the_granules_pass_its_last_row) {
+ // same bytes for BGRA8 (whose swap the store puts back), sRGB RGBA8 and RGBA16Float. A format gmemClearWords does not
+ // pack (R32Float) is filled as before and loaded.
+ TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
+-    for (const PixelFormat f : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA8UnormSrgb, PixelFormat::kRGBA16Float, PixelFormat::kR32Float}) {
++    for (const PixelFormat f : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA8UnormSrgb, PixelFormat::kRGBA16Float, PixelFormat::kRG16Float, PixelFormat::kR32Float}) {
+         std::vector<uint8_t> got[2];
+         uint32_t clears = 0, fills = 0;
+         for (int gm = 0; gm < 2; gm++) {
