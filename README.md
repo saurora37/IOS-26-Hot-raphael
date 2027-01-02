@@ -2,16 +2,24 @@
 
 **把 Apple iOS 26（Darwin 25.5 / “Sweet” xnu，xnu-12377.121.6）往 Redmi K20 Pro 尊享版（raphael，SM8150-AC / 骁龙 855+ / Adreno 640）上搬的移植工作仓。**
 
-上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → NativeMetal A640 实验线 Stage 19 → **Arcturus 原生 Metal 诊断线 S26（fold mask 浮点过滤范围修复，实机验证通过）**。
+上游：[`saurora37/IOS-26-Hot`](https://github.com/saurora37/IOS-26-Hot)。本仓记录 raphael 支线的进展、补丁与工具：显示/触摸 → 桌面 → Wi-Fi/电量计 → 音频全链路 → 前后摄预览与 HEIC 拍照 → GPU SMMU fault 修复 → NativeMetal A640 实验线 Stage 19 → **Arcturus 原生 Metal 路线跑通（S27–S29：探针清零、S28 峰值 59.6 fps、S29 stay 版留机运行）**。
 
 > ⚠️ 本仓库不包含任何 iOS 系统文件、sysroot、System 镜像、dyld shared cache 或设备固件，请自行准备。
 
-## 最新状态（2027-01-02 · Arcturus 原生 Metal 诊断线 S26）
+## 状态快照（2027-01-02 · Arcturus 原生 Metal 诊断线 S26 收尾）
 
 - **生产主线不变**：GPU 生产路线仍为 HotMetal2 + metal2vulkan + Turnip，正式镜像与正式 overlay 未改动；Arcturus 仅在独立分支 `arcturus-spike` / 诊断镜像中验证。
 - **S21–S23 打通与稳定**：S20 修掉 dead 附件 GMEM tile Clear 掩码时机问题（零 SMMU fault）；S21 桌面/图标路径真实渲染，峰值 65.4 fps；S22 用 `/private/var/local/live-glass` 恢复 `CABackdropLayer` 实时 capture/blur；S23 修复“既写又 framebuffer fetch”附件漏判（`gmemFetched` 纳入 needs/dead 判定），活跃段 SMMU fault / recover / fence wait 全 0，GPU 池峰值 397 MB，活跃动画 19–20.8 fps。
 - **S24–S26 修 shader 特化风暴**：S24 暴露玻璃 / Vfx shader 每帧生成新 fold key（backboardd 921 次特化/86s）；S25 过滤 fold mask 中的 float/half 字，玻璃 shader 特化 394→1、291→1，但误伤 `VfxXgh+A2Xghfc` 控制字节导致 34k-word 膨胀；S26 将浮点过滤限定到 `glass_` / `sdf_filter_` / `variable_blur_` shader 并用 `discrete-v3` 失效旧缓存，恢复 Vfx 完整 fold。
 - **S26 产物与实机结果**：累计补丁 `src/arcturus-spike/arcturus-a640-rg16-clear.patch`，commit `acd78d32`；CI run 53284951980 SUCCESS；诊断镜像 `shim-445-arcturus-s26-foldscope-auto300.img` md5 `8e00f35324b4775762629fe48426dc74` 已刷入 boot 分区并回读一致。`logs26.txt`：SMMU / fence wait / recover / GPU hang / trigger reset 全 0，16 条 `SWEET GPU: 5s` 全 0 missed，无 refused / OOM；`instruction words` 特化编译 0 行，backboardd linked 340 次 / 0.849s（S25 1.28s），SpringBoard 0.120s（S25 0.17s，S24 19.24s），`VfxXgh+A2Xghfc` 恢复 40/52 字节路径选择且无 34k-word 膨胀；GPU 池峰值 579 MB，`pool: no` 0 次；活跃段连续 6 个 5s 窗口 41.0–52.8 fps，峰值 52.8 fps；图标路径 `ARCTURUS ICON` icons 515 行 / sb 303 行。诊断线暂止于此，图标/玻璃最终观感未目视验收，正式路线未动。详见 [`docs/ARCTURUS-SPIKE.md`](docs/ARCTURUS-SPIKE.md)。
+
+## 最新状态（2027-01-02 20:18 · Arcturus S27–S29：原生 Metal 路线跑通，S29 stay 版留机）
+
+- **S27（去 S12–S19 verbose 探针）**：两轮实机（锁屏静置 + 真实交互），探针行全部归零（`function constants probe` / `full words of` / `WATCH` / `ARCTURUS ICON` / `AIRFC` / `library classes` / `function created via` 均 0；S26 同段三进程数千行）；稳定性 0（54 条 `SWEET GPU: 5s` 全 0 missed，单窗最高 941 submits），交互段 45–57.6 fps，图标真实出图（`SWEET SURF: iconservicesagent` 56、icons 164 linked / 91 specialise）。
+- **S28（删最后一个残留探针 `hm_describe_function`）**：`arcturus-spike` commit `cbb8d77f`，CI run `53293464315` SUCCESS，bundle 9,268,400 B md5 `76cb4a5c139a85efe2abbb4cc5152a1e`；镜像 `shim-445-arcturus-s28-formal-auto300.img` 85,295,104 B md5 `d0c9034e556503fcf704a772bdd2d907`。实机（含真实交互）：探针/ivar dump 全 0，43 条 GPU 5s 全 0 missed，`recover`/`hang`/`fault-diag`/`fence wait` 0，`hwfault 0`，iconservicesagent 0 CRASH；`SWEET FB: 5s` 活跃段 40–52，**峰值 59.6 fps**；GPU 池峰值 backboardd 840 MB、Spotlight 320 MB。
+- **S29 stay（生产候选，已刷入留机）**：`shim-445-arcturus-s29-stay.img` 85,295,104 B md5 `5e3564e91a52b4856a9910703ebc9d03`；bundle 同 S28，cmdline 仅改 `flamereboot=300→0`、去掉 `metal_fps=1`（保留 `arcturus=1 metal_spec_defer=120`、live-glass）。20:11:26 重启进 iOS，>7 分钟未回落（同 bundle 的 auto300 版 ~378s 回落），确认 stay 生效——设备现以原生 Metal（ArcturusEngine）路线常态运行，不再 5 分钟自动回落。
+- **已知问题（与 S27–S29 改动无关）**：Spotlight 打开后触达进程级 GPU 池上限（`holds 383 MB, 198 MB of the pool free: its cap`）导致 4 个纹理分配 `refused: Cannot allocate memory`；相机 `cameracaptured` 启动期崩溃 2 次（相机线已知范围）；`MessagesBlastDoo` sig 5 为既有基线。
+- **生产主线**：正式镜像仍为 HotMetal2 + metal2vulkan + Turnip；Arcturus 目前只在本分支构建与本机 S29 stay 镜像验证。
 
 ## NativeMetal A640 实验线（2026-12-30 · Stage 19 实机 PASS）
 
