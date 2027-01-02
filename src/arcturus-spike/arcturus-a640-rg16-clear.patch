@@ -1051,7 +1051,7 @@ index b8abeaf..50fada9 100644
  	h = (h ^ length) * 0x100000001b3ull;
  	for (const char *c = build != NULL ? build : ""; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
 +	/* v2 fold masks drop float/half animation parameters from the control bytes; old fold files must not load */
-+	for (const char *c = "discrete-v2"; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
++	for (const char *c = "discrete-v3"; *c != 0; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
  	return h;
  }
  
@@ -1097,15 +1097,25 @@ index b8abeaf..50fada9 100644
  - (arcturus_engine_program *)hakiosProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
  {
  	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
-@@ -10646,6 +11456,7 @@ hm_prewarm_start(void)
+@@ -10642,10 +11452,17 @@ hm_prewarm_start(void)
+ 	if (!_specFoldKnown && !_specFoldAsked) _specFoldAsked = ask = YES;
+ 	pthread_mutex_unlock(&_specLock);
+ 	/* (said before, by this process or on an earlier boot: hm_fold_known) */
++	/* S26: only CoreAnimation's glass/blur/sdf shaders have float/half animation parameters in their control bytes.
++	 * VfxXgh+A2Xghfc and other VFX ubers hold discrete flags/enums there: dropping those makes every branch live
++	 * (S25: 34k-word shaders, 4-10 s each instead of 200-word shaders, 0.3 s). Keep their full fold mask. */
++	const char *foldName = arcturus_engine_program_name(_program);
++	const BOOL foldFloat = foldName != NULL && (strstr(foldName, "glass_") != NULL || strstr(foldName, "sdf_filter_") != NULL ||
++						    strstr(foldName, "variable_blur_") != NULL);
+ 	const uint64_t foldKey = ask ? hm_fold_key(_fsAir, _fsConstants, _fsConstantCount, _specBinding, _specLength) : 0;
  	if (ask && !hm_boot_arg_set("metal_spec_whole=1")) {
  		uint8_t fold[256];
  		if (hm_fold_known(foldKey, fold, _specLength)) {
-+			hm_fold_drop_float_words(fold, bytes + at, _specLength);
++			if (foldFloat) hm_fold_drop_float_words(fold, bytes + at, _specLength);
  			pthread_mutex_lock(&_specLock);
  			memcpy(_specFold, fold, _specLength);
  			_specFoldKnown = YES;
-@@ -10654,6 +11465,9 @@ hm_prewarm_start(void)
+@@ -10654,6 +11471,9 @@ hm_prewarm_start(void)
  		}
  	}
  	if (ask) {
@@ -1115,13 +1125,13 @@ index b8abeaf..50fada9 100644
  		[self retain];
  		dispatch_async(compiling[__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % HM_SPEC_QUEUES], ^{
  			uint8_t fold[256];
-@@ -10664,17 +11478,21 @@ hm_prewarm_start(void)
+@@ -10664,17 +11484,21 @@ hm_prewarm_start(void)
  			unsigned control = 0;
  			for (unsigned i = 0; i < _specLength; i++) {
  				if (ok != 0) fold[i] = 1;   /* (not said: every byte, as before) */
 -				control += fold[i] != 0;
  			}
-+			const unsigned dropped = (ok == 0 && !whole) ? hm_fold_drop_float_words(fold, sample, _specLength) : 0;
++			const unsigned dropped = (ok == 0 && !whole && foldFloat) ? hm_fold_drop_float_words(fold, sample, _specLength) : 0;
 +			for (unsigned i = 0; i < _specLength; i++) control += fold[i] != 0;
  			if (hm_fps_on()) {
  				hm_print("specialise: %s: %u of the %u bytes of its buffer %d choose its path%s\n", arcturus_engine_program_name(_program),
